@@ -169,7 +169,7 @@ MiniTalk.Shopping.StoreService = (() => {
     // 실제 서버 보관함은 쇼핑 탭 진입 또는 SHOP_* 실시간 신호에서 갱신해 로그인 요청 경합을 만들지 않습니다.
   }
   async function enter(){
-    shopActive=true;const current=user();hydrateCatalogCache();
+    shopActive=true;const current=user();hydrateCatalogCache();if(current.user_id&&!current.isGuest)MiniTalk.Economy.Runtime?.pruneExpiredInventory?.(current.user_id).catch(error=>console.warn("만료 보관함 정리 지연",error));
     attachCatalog();
     const jobs=[refreshCatalog(false).catch(error=>{console.warn("상품 목록을 불러오지 못했습니다.",error);scheduleCatalogFailureRetry();return products()})];
     if(current.user_id&&!current.isGuest&&inventoryDirty)jobs.push(refreshInventory(true).then(rows=>{inventoryDirty=false;return rows}).catch(error=>{console.warn("보관함을 불러오지 못했습니다.",error);return inventory()}));

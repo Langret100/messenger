@@ -176,6 +176,41 @@ MiniTalk.Economy.Runtime=(()=>{
     const request=(async()=>{const groups=await Promise.all(inventoryQueries().map(options=>MiniTalk.Realtime.cloudQueryChildren(inventoryPath(id),options)));return Object.values(Object.fromEntries(groups.flat().map(row=>[row.key,row.value]))).filter(inventoryVisible)})();
     inventoryReads.set(id,request);try{return await request}finally{if(inventoryReads.get(id)===request)inventoryReads.delete(id)}
   }
+  const cleanupPromises=new Map(),cleanupMemory=new Map();
+  function expiredInventory(item,cutoff){return !!item?.id&&Number(item.usedAt)>0&&Math.max(Number(item.usedAt)||0,Number(item.deliveryCompletedAt)||0)<=cutoff&&String(item.deliveryStatus||"completed").toLowerCase()==="completed"}
+  async function pruneExpiredInventory(id,{locked=false}={}){
+    id=String(id||"");const currentOwner=()=>id&&String(MiniTalk.Store.get("user")?.user_id||"")===id&&MiniTalk.Realtime?.getMode?.()==="firebase";
+    if(!currentOwner())return{deleted:0};if(cleanupPromises.has(id))return cleanupPromises.get(id);
+    if(!locked&&typeof navigator!=="undefined"&&navigator.locks?.request)return navigator.locks.request(`moaru.inventoryCleanup.${keyOf(id)}`,{ifAvailable:true},lock=>lock?pruneExpiredInventory(id,{locked:true}):{deleted:0});
+    const cacheKey=`economy.inventoryCleanup.v1.${keyOf(id)}`,day=Math.floor(now()/86400000),saved=MiniTalk.Persistence?.get?.(cacheKey,null)||cleanupMemory.get(id)||{};
+    if(saved.day===day&&(saved.done||now()-Number(saved.lastRun||0)<60000))return{deleted:0};
+    const run=(async()=>{
+      // Firebase's server offset keeps an incorrect device clock from deleting recent goods.
+      const offset=await MiniTalk.Realtime.cloudGet(".info/serverTimeOffset",null);if(typeof offset!=="number"||!Number.isFinite(offset)||!currentOwner())return{deleted:0};
+      const cutoff=now()+offset-INVENTORY_VISIBLE_MS,state={day,lastRun:now(),done:false,cursor:saved.done?null:saved.cursor||null};
+      const save=()=>{cleanupMemory.set(id,{...state});MiniTalk.Persistence?.set?.(cacheKey,{...state})};save();let deleted=0,scanned=0;
+      // At most four small pages per pass. A later visit continues a large backlog.
+      for(let page=0;page<4;page++){
+        if(!currentOwner())return{deleted,scanned};const cursor=state.cursor,options={orderByChild:"usedAt",startAt:cursor?cursor.value:1,endAt:cutoff,limitToFirst:26,...(cursor?{startKey:cursor.key}:{})};
+        const pageRows=await MiniTalk.Realtime.cloudQueryChildren(inventoryPath(id),options),rows=pageRows.filter(row=>!cursor||row.key!==cursor.key||Number(row.value?.usedAt)!==cursor.value),batch=rows.slice(0,25);
+        for(const row of batch){
+          if(!currentOwner())return{deleted,scanned};const item=row.value;scanned++;
+          if(expiredInventory(item,cutoff)){
+            if(item.purchaseKey){const prior=await existingPurchase(id,item.purchaseKey);if(prior&&prior.inventoryReady!==true)await markInventoryReady(id,item.purchaseKey)}
+            if(!currentOwner())return{deleted,scanned};
+            const result=await MiniTalk.Realtime.cloudTransaction(`${inventoryPath(id)}/${row.key}`,current=>{
+              // null is proposed, not an early abort: Firebase then checks the server hash
+              // and retries against the current record before accepting the deletion.
+              if(current==null)return null;return expiredInventory(current,cutoff)&&String(current.id)===String(item.id)?null:undefined;
+            },{applyLocally:false});if(result===null)deleted++;
+          }
+          state.cursor={key:String(row.key),value:Number(item?.usedAt)||1};
+        }
+        state.done=pageRows.length<26;if(state.done)state.cursor=null;save();if(state.done)break;
+      }
+      return{deleted,scanned,remaining:!state.done};
+    })();cleanupPromises.set(id,run);try{return await run}finally{if(cleanupPromises.get(id)===run)cleanupPromises.delete(id)}
+  }
   function watchInventory(id){
     const generation=++inventoryGeneration;inventoryLiveReady=false;let parts=[null,null],stopped=false;
     const publish=()=>{if(stopped||generation!==inventoryGeneration||ownerId!==id||String(MiniTalk.Store.get("user")?.user_id||"")!==id||parts.some(part=>part===null))return;inventoryLiveReady=true;const merged={...parts[0],...parts[1]};MiniTalk.Events.emit("economy:inventory",Object.fromEntries(Object.entries(merged).filter(([,item])=>inventoryVisible(item))))};
@@ -256,7 +291,7 @@ MiniTalk.Economy.Runtime=(()=>{
         }catch(error){console.warn("과제 보상 연출 정보 확인 지연",error)}
       }
       balanceLiveReady=true;
-    });inventoryOff=watchInventory(ownerId);flushPending(ownerId).catch(()=>{})};if(MiniTalk.Realtime?.getMode?.()==="firebase")attach();else{transportOff=MiniTalk.Events.on("state:transport",()=>{if(MiniTalk.Realtime?.getMode?.()==="firebase"){transportOff?.();transportOff=null;attach()}})}}
+    });inventoryOff=watchInventory(ownerId);flushPending(ownerId).catch(()=>{});pruneExpiredInventory(ownerId).catch(error=>console.warn("만료 보관함 정리 지연",error))};if(MiniTalk.Realtime?.getMode?.()==="firebase")attach();else{transportOff=MiniTalk.Events.on("state:transport",()=>{if(MiniTalk.Realtime?.getMode?.()==="firebase"){transportOff?.();transportOff=null;attach()}})}}
   function stop(){inventoryGeneration++;inventoryLiveReady=false;if(inventoryTimer!==null&&typeof clearTimeout==="function")clearTimeout(inventoryTimer);inventoryTimer=null;try{balanceOff?.()}catch{}try{inventoryOff?.()}catch{}try{transportOff?.()}catch{}transportOff=null;balanceOff=inventoryOff=null;ownerId="";balanceLiveReady=false}
-  return{ROOT,keyOf,bootstrap,balance,allBalances,reward,adminAdjust,seedCatalog,setProductStock,deleteProductStock,purchase,randomPurchase,inventory,isInventoryLive:()=>inventoryLiveReady,patchInventory,removeInventory,syncInventoryFromSheet,useItem,requestDelivery,requestDeliveryBulk,gift,deliveryList,adminDelivery,flushPending,start,stop,_ensureUserState:ensureUserState};
+  return{ROOT,keyOf,bootstrap,balance,allBalances,reward,adminAdjust,seedCatalog,setProductStock,deleteProductStock,purchase,randomPurchase,inventory,pruneExpiredInventory,isInventoryLive:()=>inventoryLiveReady,patchInventory,removeInventory,syncInventoryFromSheet,useItem,requestDelivery,requestDeliveryBulk,gift,deliveryList,adminDelivery,flushPending,start,stop,_ensureUserState:ensureUserState};
 })();

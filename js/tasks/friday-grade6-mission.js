@@ -448,7 +448,8 @@ MiniTalk.Tasks.FridayGrade6Mission=(()=>{
     async function finish(answers){
       if(!windowInfo().open){MiniTalk.UI.Shell.toast("이번 주 학습점검 시간이 끝났습니다.");closeWorksheet();return}
       const report=buildReport(answers,setVersion),record={week:weekKey(),subject:missionSubject(),questionSetVersion:setVersion,index:questions.length,answers,completed:true,report,completedAt:nowMs(),updatedAt:nowMs()};
-      const savedFinal=await MiniTalk.Realtime.cloudTransaction(path(),current=>current?.completed?current:{...record,answers});
+      const savedFinal=await MiniTalk.Realtime.cloudTransaction(path(),current=>current?.completed?current:{...record,answers},{requireCommit:true,applyLocally:false});
+      if(!savedFinal?.completed)throw new Error("완료 상태가 서버에 저장되지 않았습니다. 다시 제출해주세요.");
       const rewarded=await ensureWeeklyReward(savedFinal||record);MiniTalk.UI.Shell.closeModal();closeWorksheet();showReport(rewarded||savedFinal||record)
     }
     if(popup&&!popup.closed){const host=popup.document.getElementById("weeklyExamRoot");renderWorksheet(popup.document,host,questions,selections,finish,setVersion);try{popup.focus()}catch{}return}
@@ -491,7 +492,7 @@ MiniTalk.Tasks.FridayGrade6Mission=(()=>{
   };
   function answerDetails(answers,version=QUESTION_SET_VERSION){
     const qmap=new Map(makeQuestions(version).map((q,i)=>[q.id,{...q,number:i+1}]));
-    return (Array.isArray(answers)?answers:[]).map((a,i)=>{const q=qmap.get(a.id)||{};return{...a,visual:a.visual||q.visual,pictureChoices:a.pictureChoices??q.pictureChoices,explanation:a.explanation||q.explanation,number:q.number||i+1,question:a.question||q.text||"문제 내용을 다시 열어 확인해보세요.",correctAnswer:a.correctAnswer!=null?String(a.correctAnswer):String(q.answer??""),answer:a.answer!=null?String(a.answer):"",subject:a.subject||q.subject||missionSubject(),category:a.category||q.category||"기타"}})
+    return (Array.isArray(answers)?answers:[]).map((a,i)=>{const q=qmap.get(a.id)||{};return{...a,...((a.visual||q.visual)?{visual:a.visual||q.visual,pictureChoices:!!(a.pictureChoices??q.pictureChoices),explanation:a.explanation||q.explanation||""}:{}),number:q.number||i+1,question:a.question||q.text||"문제 내용을 다시 열어 확인해보세요.",correctAnswer:a.correctAnswer!=null?String(a.correctAnswer):String(q.answer??""),answer:a.answer!=null?String(a.answer):"",subject:a.subject||q.subject||missionSubject(),category:a.category||q.category||"기타"}})
   }
   function buildReport(answers,version=QUESTION_SET_VERSION){
     const details=answerDetails(answers,version),groups={};

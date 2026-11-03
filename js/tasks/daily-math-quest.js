@@ -43,7 +43,7 @@ MiniTalk.Tasks.DailyMathQuest = (() => {
 
   function firstFreshVariant(missionId,seenKeys,startIndex=0,startVariant=0){
     let candidate=Math.max(0,Number(startVariant)||0);
-    for(let guard=0;guard<512;guard+=1,candidate+=1){const items=generate(missionId,candidate);if(remainingQuestionsAreFresh(items,startIndex,seenKeys))return candidate}
+    for(let guard=0;guard<512;guard+=1,candidate+=1){const items=generate(missionId,candidate);if(items[startIndex]&&!seenKeys.has(visibleProblemKey(items[startIndex])))return candidate}
     return -1;
   }
 
@@ -52,7 +52,7 @@ MiniTalk.Tasks.DailyMathQuest = (() => {
       date: dateKey(),
       userId: userId(),
       correct: Object.fromEntries(MISSIONS.map(mission => [mission.id, 0])),
-      completed: {},
+      wrongCounts: {}, completed: {},
       updatedAt: 0
     };
   }
@@ -62,6 +62,7 @@ MiniTalk.Tasks.DailyMathQuest = (() => {
     if (!saved || saved.date !== dateKey() || saved.userId !== userId()) return emptyProgress();
     const progress = emptyProgress();
     MISSIONS.forEach(mission => {
+      progress.wrongCounts[mission.id]=Math.min(3,Math.max(0,Number(saved.wrongCounts?.[mission.id])||0));
       progress.completed[mission.id] = saved.completed?.[mission.id] === true;
       progress.correct[mission.id] = progress.completed[mission.id] ? QUESTIONS_PER_MISSION : 0;
     });
@@ -71,8 +72,8 @@ MiniTalk.Tasks.DailyMathQuest = (() => {
 
   function cloudPath(progress=loadProgress()){const key=String(progress.userId||userId()).replace(/[.#$\[\]\/]/g,"_");return `moaru/v3/questProgress/${key}/math/${progress.date}`}
   function mergeProgress(base,incoming){
-    const next={...base,date:base.date,userId:base.userId,correct:{...(base.correct||{})},completed:{...(base.completed||{})}};
-    MISSIONS.forEach(m=>{next.completed[m.id]=base.completed?.[m.id]===true||incoming?.completed?.[m.id]===true;next.correct[m.id]=next.completed[m.id]?QUESTIONS_PER_MISSION:0});
+    const next={...base,date:base.date,userId:base.userId,correct:{...(base.correct||{})},wrongCounts:{...(base.wrongCounts||{})},completed:{...(base.completed||{})}};
+    MISSIONS.forEach(m=>{next.wrongCounts[m.id]=Math.min(3,Math.max(Number(base.wrongCounts?.[m.id])||0,Number(incoming?.wrongCounts?.[m.id])||0));next.completed[m.id]=base.completed?.[m.id]===true||incoming?.completed?.[m.id]===true;next.correct[m.id]=next.completed[m.id]?QUESTIONS_PER_MISSION:0});
     next.updatedAt=Math.max(Number(base.updatedAt)||0,Number(incoming?.updatedAt)||0);return next
   }
   function saveProgress(progress, options = {}) {
@@ -84,7 +85,7 @@ MiniTalk.Tasks.DailyMathQuest = (() => {
     }).catch(error=>console.warn("수학 퀘스트 서버 동기화 실패",error));
   }
   let lastSyncKey="",lastSyncAt=0;
-  async function syncProgress(onProgress){const local=loadProgress(),key=cloudPath(local);if(local.userId==="guest"||key===lastSyncKey&&Date.now()-lastSyncAt<30000)return;lastSyncKey=key;lastSyncAt=Date.now();try{const remote=await MiniTalk.Realtime?.cloudGet?.(key,null);if(!remote||remote.date!==local.date||remote.userId!==local.userId)return;const merged=mergeProgress(local,remote);const changed=JSON.stringify({correct:merged.correct,completed:merged.completed})!==JSON.stringify({correct:local.correct,completed:local.completed});if(changed){MiniTalk.Persistence.set(STORAGE_KEY,merged);MiniTalk.Store.set("dailyQuest",merged);onProgress?.()}}catch(error){console.warn("수학 퀘스트 진행 불러오기 실패",error)}}
+  async function syncProgress(onProgress){const local=loadProgress(),key=cloudPath(local);if(local.userId==="guest"||key===lastSyncKey&&Date.now()-lastSyncAt<30000)return;lastSyncKey=key;lastSyncAt=Date.now();try{const remote=await MiniTalk.Realtime?.cloudGet?.(key,null);if(!remote||remote.date!==local.date||remote.userId!==local.userId)return;if(dateKey()!==local.date||userId()!==local.userId)return;const merged=mergeProgress(loadProgress(),remote);const changed=JSON.stringify({correct:merged.correct,completed:merged.completed,wrongCounts:merged.wrongCounts})!==JSON.stringify({correct:local.correct,completed:local.completed,wrongCounts:local.wrongCounts});if(changed){MiniTalk.Persistence.set(STORAGE_KEY,merged);MiniTalk.Store.set("dailyQuest",merged);onProgress?.()}}catch(error){console.warn("수학 퀘스트 진행 불러오기 실패",error)}}
 
   function hash(text) {
     let value = 2166136261;
@@ -148,11 +149,11 @@ MiniTalk.Tasks.DailyMathQuest = (() => {
           : {question:frames[(d+q)%frames.length](n,d),answer:String(q),inputMode:"numeric",factKey:`div:quotient:${n}:${d}`,familyKey:`div:family:${n}:${d}`});
       }
     }
-    const rng=random(hash(`${userId()}|${missionId}|finite-order-v6-audited`));for(let i=rows.length-1;i>0;i-=1){const j=Math.floor(rng()*(i+1));[rows[i],rows[j]]=[rows[j],rows[i]]}poolCache.set(cacheKey,rows);return rows;
+    const rng=random(hash(`${userId()}|${missionId}|finite-order-v6-audited`));for(let i=rows.length-1;i>0;i-=1){const j=Math.floor(rng()*(i+1));[rows[i],rows[j]]=[rows[j],rows[i]]}if(missionId==="multiplication")for(let a=2;a<=9;a++)rows.push({question:`${a} × 0 = ?`,answer:"0",inputMode:"numeric",factKey:`mul:product:0:${a}`,familyKey:`mul:family:0:${a}`,retryOnly:true});poolCache.set(cacheKey,rows);return rows;
   }
 
   function generate(missionId,variant=0,forcedDate=""){
-    const key=forcedDate||dateKey(),facts=finiteArithmeticPool(missionId),items=facts||stableProblemPool(missionId,1400),pool=MiniTalk.Tasks.DailyQuestClock.dayPool(items,key),v=Math.max(0,Number(variant)||0),start=v%pool.length,out=[];
+    const key=forcedDate||dateKey(),facts=finiteArithmeticPool(missionId),items=facts?facts.filter(item=>!item.retryOnly):stableProblemPool(missionId,1400),pool=MiniTalk.Tasks.DailyQuestClock.dayPool(items,key);if(facts){const extras=facts.filter(item=>item.retryOnly),week=MiniTalk.Tasks.DailyQuestClock.weekKey(key),day=daySerial(key)-daySerial(week),offset=((Math.floor(daySerial(week)/7)%Math.max(1,extras.length))+Math.max(1,extras.length))%Math.max(1,extras.length);for(let i=day;i<extras.length;i+=7)pool.push(extras[(offset+i)%extras.length]);}const v=Math.max(0,Number(variant)||0),start=v%pool.length,out=[];
     for(let i=0;i<QUESTIONS_PER_MISSION;i+=1)out.push(pool[(start+i)%pool.length]);
     return out;
   }
@@ -287,7 +288,7 @@ MiniTalk.Tasks.DailyMathQuest = (() => {
     for (let guard = 0; guard < 512; guard += 1, candidate += 1) {
       const items = generate(missionId, candidate);
       const nextItem = items[questionIndex];
-      if (nextItem && !seenKeys.has(visibleProblemKey(nextItem)) && visibleProblemKey(nextItem) !== visibleProblemKey(currentItem) && correctPosition(missionId, questionIndex, candidate) !== currentPosition && remainingQuestionsAreFresh(items,questionIndex,seenKeys)) return candidate;
+      if (nextItem && !seenKeys.has(visibleProblemKey(nextItem)) && visibleProblemKey(nextItem) !== visibleProblemKey(currentItem) && correctPosition(missionId, questionIndex, candidate) !== currentPosition) return candidate;
     }
     return -1;
   }
@@ -306,18 +307,18 @@ MiniTalk.Tasks.DailyMathQuest = (() => {
 
     MISSIONS.forEach(mission => {
       const count = progress.correct[mission.id] || 0;
-      const done = progress.completed[mission.id] === true;
+      const done = progress.completed[mission.id] === true, locked=(progress.wrongCounts[mission.id]||0)>=3;
       const card = D.el("button", {
         class: `daily-quest-card ${done ? "completed" : ""}`,
         type: "button",
-        "aria-disabled": done || guest ? "true" : "false",
-        ...(done || guest ? { disabled: true } : {}),
-        onclick: done || guest ? null : () => openMission(mission.id, onProgress)
+        "aria-disabled": done || guest || locked ? "true" : "false",
+        ...(done || guest || locked ? { disabled: true } : {}),
+        onclick: done || guest || locked ? null : () => openMission(mission.id, onProgress)
       }, [
         D.el("span", { class: "quest-operation", text: mission.icon }),
         D.el("span", { class: "quest-card-copy" }, [
           D.el("strong", { text: mission.title }),
-          D.el("small", { class: "muted", text: done ? "완료됨" : guest ? "로그인 후 참여할 수 있어요" : mission.description }),
+          D.el("small", { class: "muted", text: done ? "완료됨" : locked ? "오답 3회 · 다음 초기화 후 도전" : guest ? "로그인 후 참여할 수 있어요" : mission.description }),
           D.el("span", { class: "quest-card-progress" }, [
             D.el("i", { style: `--quest-progress:${count / QUESTIONS_PER_MISSION * 100}%` }),
             D.el("b", { text: `${count}/${QUESTIONS_PER_MISSION}` })
@@ -347,6 +348,7 @@ MiniTalk.Tasks.DailyMathQuest = (() => {
     const D = MiniTalk.UI.Dom;
     const body = D.el("div", { class: "quest-solver modal-stack" });
     const progress = loadProgress();
+    if((progress.wrongCounts[missionId]||0)>=3){MiniTalk.UI.Shell.toast("오늘 이 미션은 오답 3회로 종료됐어요. 다음 초기화 후 다시 도전해 주세요.");return;}
     let dailySeen=loadDailySeen();
     const seenProblems = new Set();
     (dailySeen.recent||[]).forEach(key=>seenProblems.add(key));
@@ -355,7 +357,7 @@ MiniTalk.Tasks.DailyMathQuest = (() => {
     const freshStart=firstFreshVariant(missionId,seenProblems,0,0);
     if(freshStart<0){MiniTalk.UI.Shell.toast("오늘의 새 문제를 모두 사용했어요. 다음 초기화 후 다시 도전해 주세요.");return;}variant=freshStart;
     let questions = generate(missionId, variant);
-    let wrongCount = 0;
+    let wrongCount = progress.wrongCounts[missionId]||0;
     let sessionCorrect = 0;
 
     function renderQuestion() {
@@ -391,21 +393,21 @@ MiniTalk.Tasks.DailyMathQuest = (() => {
 
         if (answer !== current.answer) {
           selected.classList.add("wrong");
-          wrongCount += 1;
-          if (wrongCount >= 2) {
+          wrongCount=Math.max(wrongCount,loadProgress().wrongCounts[missionId]||0);wrongCount += 1;progress.wrongCounts[missionId]=wrongCount;if(wrongCount<3)saveProgress(progress);
+          if (wrongCount >= 3) {
             progress.correct[missionId] = 0;
             progress.completed[missionId] = false;
-            saveProgress(progress, { replaceCloud: true });
-            feedback.textContent = "오답이 2개가 되어 이 미션을 0/5부터 다시 시작해요.";
+            saveProgress(progress);
+            feedback.textContent = "오답이 3개가 되어 오늘 이 미션은 종료됐어요. 다음 초기화 후 다시 도전해 주세요.";
             feedback.className = "quest-feedback wrong";
             setTimeout(() => {
               MiniTalk.UI.Shell.closeModal();
               onProgress?.();
-              MiniTalk.UI.Shell.toast(`${mission.title} 미션을 다시 시작해요.`);
+              MiniTalk.UI.Shell.toast(`${mission.title} 미션은 오늘 종료됐어요.`);
             }, 520);
             return;
           }
-          feedback.textContent = "아쉬워요. 새 문제로 바꿀게요. 한 번 더 틀리면 이 미션은 다시 시작해요.";
+          feedback.textContent = `아쉬워요. 새 문제로 바꿀게요. 오늘 오답은 ${wrongCount}/3회예요. 세 번째 오답이면 이 미션은 종료돼요.`;
           feedback.className = "quest-feedback wrong";
           const next = nextVariant(missionId, index, current, variant, seenProblems);
           if(next<0){MiniTalk.UI.Shell.closeModal();MiniTalk.UI.Shell.toast("오늘의 새 문제를 모두 사용했어요. 다음 초기화 후 다시 도전해 주세요.");return;}
@@ -443,7 +445,7 @@ MiniTalk.Tasks.DailyMathQuest = (() => {
           D.el("strong", { text: `${index + 1} / ${QUESTIONS_PER_MISSION}` })
         ]),
         D.el("div", { class: "quest-question", text: current.question }),
-        D.el("small", { class: "muted", text: `아래 보기에서 정답을 골라보세요. · 오답 ${wrongCount}/2` }),
+        D.el("small", { class: "muted", text: `아래 보기에서 정답을 골라보세요. · 오답 ${wrongCount}/3` }),
         choiceGrid,
         feedback
       );

@@ -2,7 +2,7 @@
 MiniTalk.Economy=MiniTalk.Economy||{};
 MiniTalk.Economy.Runtime=(()=>{
   const ROOT=MiniTalkConfig.paths.economyRuntime||"moaru/v3/economyRuntime", RETRY_TTL=7*86400000;
-  let ownerId="",balanceOff=null,inventoryOff=null,transportOff=null,balanceLiveReady=false;const flushPromises=new Map();
+  let ownerId="",balanceOff=null,inventoryOff=null,transportOff=null,balanceLiveReady=false,inventoryLiveReady=false,inventoryTimer=null,inventoryGeneration=0;const flushPromises=new Map();
   const obj=v=>v&&typeof v==="object"&&!Array.isArray(v)?v:{};
   const int=v=>(typeof v==="number"||typeof v==="string")&&String(v).trim()!==""&&Number.isSafeInteger(Number(v));
   const now=()=>Date.now();
@@ -166,7 +166,23 @@ MiniTalk.Economy.Runtime=(()=>{
   }
   function weightedPick(ps){const rows=ps.filter(p=>p?.id&&Number(p.price)>0&&!(p.quantity!=null&&Number(p.quantity)<=0));if(!rows.length)return null;const low=rows.filter(p=>Number(p.price)<=2),high=rows.filter(p=>Number(p.price)>2),group=low.length&&high.length?(Math.random()<.7?low:high):(low.length?low:high),w=p=>1/Math.max(1,Number(p.price)||1);let c=Math.random()*group.reduce((a,p)=>a+w(p),0);for(const p of group){c-=w(p);if(c<=0)return p}return group[group.length-1]}
   async function randomPurchase({userId,products,purchaseKey,price=3}){const prior=await existingPurchase(userId,purchaseKey);if(prior?.result)return{...prior.result,item:prior.item,applied:false,duplicate:true};const pool=[...(products||[])];while(pool.length){const p=weightedPick(pool);if(!p)break;try{return await purchase({userId,product:p,purchaseKey,chargePrice:price,originalPrice:p.price,randomPurchase:true})}catch(e){if(e?.code!=="PRODUCT_SOLD_OUT"&&e?.code!=="PRODUCT_NOT_AVAILABLE")throw e;const i=pool.findIndex(x=>x.id===p.id);if(i>=0)pool.splice(i,1)}}const e=new Error("추첨할 상품이 아직 없습니다.");e.code="NO_RANDOM_PRODUCTS";throw e}
-  async function inventory(id){if(!id||MiniTalk.Realtime?.getMode?.()!=="firebase")return[];return Object.values(obj(await MiniTalk.Realtime.cloudGet(inventoryPath(id),{}))).filter(i=>i?.id)}
+  const INVENTORY_VISIBLE_MS=7*86400000;
+  const inventoryVisible=item=>item?.id&&(!item.usedAt||now()-Number(item.usedAt)<INVENTORY_VISIBLE_MS);
+  const inventoryQueries=()=>[{orderByChild:"usedAt",endAt:0},{orderByChild:"usedAt",startAt:now()-INVENTORY_VISIBLE_MS}];
+  const inventoryReads=new Map();
+  async function inventory(id,{force=false}={}){
+    if(!id||MiniTalk.Realtime?.getMode?.()!=="firebase")return[];
+    id=String(id);if(!force&&inventoryReads.has(id))return inventoryReads.get(id);
+    const request=(async()=>{const groups=await Promise.all(inventoryQueries().map(options=>MiniTalk.Realtime.cloudQueryChildren(inventoryPath(id),options)));return Object.values(Object.fromEntries(groups.flat().map(row=>[row.key,row.value]))).filter(inventoryVisible)})();
+    inventoryReads.set(id,request);try{return await request}finally{if(inventoryReads.get(id)===request)inventoryReads.delete(id)}
+  }
+  function watchInventory(id){
+    const generation=++inventoryGeneration;inventoryLiveReady=false;let parts=[null,null],stopped=false;
+    const publish=()=>{if(stopped||generation!==inventoryGeneration||ownerId!==id||String(MiniTalk.Store.get("user")?.user_id||"")!==id||parts.some(part=>part===null))return;inventoryLiveReady=true;const merged={...parts[0],...parts[1]};MiniTalk.Events.emit("economy:inventory",Object.fromEntries(Object.entries(merged).filter(([,item])=>inventoryVisible(item))))};
+    const offs=inventoryQueries().map((options,index)=>MiniTalk.Realtime.cloudSubscribe(inventoryPath(id),value=>{parts[index]=obj(value);publish()},{...options,onError:()=>{if(generation===inventoryGeneration){parts[index]=null;inventoryLiveReady=false}}}));
+    if(typeof setTimeout==="function")inventoryTimer=setTimeout(()=>{if(stopped||generation!==inventoryGeneration||ownerId!==id)return;offs.forEach(off=>off?.());inventoryOff=watchInventory(id)},86400000);
+    return()=>{stopped=true;offs.forEach(off=>off?.())};
+  }
   async function patchInventory(uid,iid,patch){if(!uid||!iid||MiniTalk.Realtime?.getMode?.()!=="firebase")return;const path=`${inventoryPath(uid)}/${itemKey(iid)}`;const exists=await MiniTalk.Realtime.cloudGet(path,null);if(!exists){const e=new Error("INVENTORY_ITEM_NOT_FOUND");e.code="INVENTORY_ITEM_NOT_FOUND";throw e}await MiniTalk.Realtime.cloudUpdate(path,patch)}
   async function removeInventory(uid,iid){if(uid&&iid&&MiniTalk.Realtime?.getMode?.()==="firebase"){const path=`${inventoryPath(uid)}/${itemKey(iid)}`,item=await MiniTalk.Realtime.cloudGet(path,null);if(item)await settlePurchaseItem(uid,item);await MiniTalk.Realtime.cloudRemove(path)}}
   async function syncInventoryFromSheet(){return false}
@@ -186,7 +202,11 @@ MiniTalk.Economy.Runtime=(()=>{
     let marked=null,reason="";await MiniTalk.Realtime.cloudTransaction(sourcePath,cur=>{const item=obj(cur);if(!item.id){reason="missing";return undefined}if(item.usedAt||["completed","requested","shipping"].includes(item.deliveryStatus)){reason="blocked";return undefined}if(item.transferRequestId&&item.transferRequestId!==requestId){reason="conflict";return undefined}marked={...item,transferRequestId:String(requestId),transferTargetId:String(targetId)};return marked});if(reason){const e=new Error(reason==="missing"?"선물할 상품을 찾을 수 없습니다.":"선물할 수 없는 상품입니다.");e.code=reason==="conflict"?"GIFT_REQUEST_CONFLICT":"GIFT_ITEM_NOT_AVAILABLE";throw e}
     const ts=now(),gifted={...marked,ownerId:String(targetId),giftedBy:String(userId),giftedByNickname:String(nickname||""),giftedAt:ts,createdAt:ts,giftRequestId:String(requestId)};delete gifted.transferRequestId;delete gifted.transferTargetId;await MiniTalk.Realtime.cloudSet(targetPath,gifted);await settlePurchaseItem(userId,marked);await MiniTalk.Realtime.cloudRemove(sourcePath);await queueInventoryBackup(userId,{txnId:`gift:${requestId}`,action:"gift",item:gifted,sourceUserId:String(userId),targetUserId:String(targetId)});return{ok:true,item:gifted,targetId:String(targetId)}
   }
-  async function deliveryList(){assertFirebase();const all=obj(await MiniTalk.Realtime.cloudGet(`${ROOT}/inventory`,{})),rows=[];Object.values(all).forEach(group=>Object.values(obj(group)).forEach(item=>{if(item?.id&&["requested","shipping"].includes(item.deliveryStatus))rows.push(item)}));return rows}
+  async function deliveryList(){
+    assertFirebase();const keys=await MiniTalk.Realtime.cloudKeys(`${ROOT}/inventory`),rows=[];
+    // Owner keys are shallow; historical item payloads are never read for the delivery queue.
+    for(let i=0;i<keys.length;i+=8){const batch=await Promise.all(keys.slice(i,i+8).map(async key=>{const groups=await Promise.all(["requested","shipping"].map(status=>MiniTalk.Realtime.cloudQueryChildren(`${ROOT}/inventory/${key}`,{orderByChild:"deliveryStatus",startAt:status,endAt:status})));return groups.flat().map(row=>row.value).filter(item=>item?.id&&["requested","shipping"].includes(item.deliveryStatus))}));rows.push(...batch.flat())}return rows;
+  }
   async function adminDelivery({targets,status,requestId,handledBy=""}){
     assertFirebase();
     status=String(status||"").toLowerCase();
@@ -212,7 +232,14 @@ MiniTalk.Economy.Runtime=(()=>{
     }
     return{ok:true,count:items.length,items,deliveryStatus:items.length===1?String(items[0].deliveryStatus||""):""}
   }
-  async function flushPending(uid){if(!uid||MiniTalk.Realtime?.getMode?.()!=="firebase")return;uid=String(uid);if(flushPromises.has(uid))return flushPromises.get(uid);const p=(async()=>{const pending=obj(await MiniTalk.Realtime.cloudGet(`${userPath(uid)}/pending`,{}));for(const [k,event] of Object.entries(pending)){try{await MiniTalk.AuthApi.economySheetSync({userId:uid,event});await MiniTalk.Realtime.cloudRemove(`${userPath(uid)}/pending/${k}`)}catch(e){console.warn("경제 시트 pending 유지",event?.type,e);break}}})();flushPromises.set(uid,p);try{await p}finally{if(flushPromises.get(uid)===p)flushPromises.delete(uid)}}
+  const pendingRetryAt=new Map();
+  async function flushPending(uid){
+    if(!uid||MiniTalk.Realtime?.getMode?.()!=="firebase")return;uid=String(uid);if(flushPromises.has(uid))return flushPromises.get(uid);if(now()<(pendingRetryAt.get(uid)||0))return;
+    const p=(async()=>{for(;;){const rows=await MiniTalk.Realtime.cloudQueryChildren(`${userPath(uid)}/pending`,{orderByChild:"createdAt",limitToFirst:25});
+      for(const {key:k,value:event} of rows){try{await MiniTalk.AuthApi.economySheetSync({userId:uid,event});await MiniTalk.Realtime.cloudRemove(`${userPath(uid)}/pending/${k}`);pendingRetryAt.delete(uid)}catch(e){pendingRetryAt.set(uid,now()+30000);console.warn("경제 시트 pending 유지",event?.type,e);return;}}
+      if(rows.length<25)return;
+    }})();flushPromises.set(uid,p);try{await p}finally{if(flushPromises.get(uid)===p)flushPromises.delete(uid)}
+  }
   function start(user=MiniTalk.Store.get("user")){stop();if(!user?.user_id||user.isGuest)return;ownerId=String(user.user_id);balanceLiveReady=false;const attach=()=>{if(MiniTalk.Realtime?.getMode?.()!=="firebase"||!ownerId)return;balanceOff=MiniTalk.Realtime.cloudSubscribe(balancePath(ownerId),async r=>{
       if(!r||!int(r.balance)||String(MiniTalk.Store.get("user")?.user_id||"")!==ownerId)return;
       const before=MiniTalk.Economy.CoinWallet?.value?.()??Number(r.balance),next=Number(r.balance),shouldInspect=balanceLiveReady&&next>before;
@@ -229,7 +256,7 @@ MiniTalk.Economy.Runtime=(()=>{
         }catch(error){console.warn("과제 보상 연출 정보 확인 지연",error)}
       }
       balanceLiveReady=true;
-    });inventoryOff=MiniTalk.Realtime.cloudSubscribe(inventoryPath(ownerId),v=>{if(String(MiniTalk.Store.get("user")?.user_id||"")===ownerId)MiniTalk.Events.emit("economy:inventory",obj(v))});flushPending(ownerId).catch(()=>{})};if(MiniTalk.Realtime?.getMode?.()==="firebase")attach();else{transportOff=MiniTalk.Events.on("state:transport",()=>{if(MiniTalk.Realtime?.getMode?.()==="firebase"){transportOff?.();transportOff=null;attach()}})}}
-  function stop(){try{balanceOff?.()}catch{}try{inventoryOff?.()}catch{}try{transportOff?.()}catch{}transportOff=null;balanceOff=inventoryOff=null;ownerId="";balanceLiveReady=false}
-  return{ROOT,keyOf,bootstrap,balance,allBalances,reward,adminAdjust,seedCatalog,setProductStock,deleteProductStock,purchase,randomPurchase,inventory,patchInventory,removeInventory,syncInventoryFromSheet,useItem,requestDelivery,requestDeliveryBulk,gift,deliveryList,adminDelivery,flushPending,start,stop,_ensureUserState:ensureUserState};
+    });inventoryOff=watchInventory(ownerId);flushPending(ownerId).catch(()=>{})};if(MiniTalk.Realtime?.getMode?.()==="firebase")attach();else{transportOff=MiniTalk.Events.on("state:transport",()=>{if(MiniTalk.Realtime?.getMode?.()==="firebase"){transportOff?.();transportOff=null;attach()}})}}
+  function stop(){inventoryGeneration++;inventoryLiveReady=false;if(inventoryTimer!==null&&typeof clearTimeout==="function")clearTimeout(inventoryTimer);inventoryTimer=null;try{balanceOff?.()}catch{}try{inventoryOff?.()}catch{}try{transportOff?.()}catch{}transportOff=null;balanceOff=inventoryOff=null;ownerId="";balanceLiveReady=false}
+  return{ROOT,keyOf,bootstrap,balance,allBalances,reward,adminAdjust,seedCatalog,setProductStock,deleteProductStock,purchase,randomPurchase,inventory,isInventoryLive:()=>inventoryLiveReady,patchInventory,removeInventory,syncInventoryFromSheet,useItem,requestDelivery,requestDeliveryBulk,gift,deliveryList,adminDelivery,flushPending,start,stop,_ensureUserState:ensureUserState};
 })();

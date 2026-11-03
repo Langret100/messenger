@@ -40,7 +40,7 @@ if(failures.length)throw Error(`Weekly concept reuse/no choices: ${failures.join
 ctx.MiniTalk.Store.set('user',{user_id:'math-facts-audit'});
 for(const id of ['multiplication','division']){
   const facts=new Map();for(let week=0;week<40;week++)for(let variant=0;variant<10;variant++)for(const item of math.generate(id,variant,date(week*7)))facts.set(item.familyKey,item);
-  if(facts.size!==(id==='multiplication'?44:72))throw Error(`${id}: expected unique facts, got ${facts.size}`);
+  if(facts.size!==(id==='multiplication'?52:72))throw Error(`${id}: expected unique facts, got ${facts.size}`);
   for(const item of facts.values()){
     const nums=(item.question.match(/\d+/g)||[]).map(Number);
     const actual=Number(item.answer);
@@ -50,4 +50,4 @@ for(const id of ['multiplication','division']){
     if(!ok)throw Error(`${id}: wrong calculated answer for ${item.question}: ${item.answer}`);
   }
 }
-console.log('DAILY_QUEST_CONCEPT_AUDIT_OK: all raw Korean choices, 30 users x 7 days, 44 multiplication and 72 division facts');
+console.log('DAILY_QUEST_CONCEPT_AUDIT_OK: all raw Korean choices, 30 users x 7 days, 52 multiplication and 72 division facts');

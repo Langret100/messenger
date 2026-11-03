@@ -259,7 +259,12 @@
           ".write": true,
           "users": {
             "$userKey": {
-              ".validate": "!newData.exists() || ((!newData.child('balance').exists() || newData.child('balance').isNumber()) && (!newData.child('revision').exists() || (newData.child('revision').isNumber() && newData.child('revision').val() >= 0)) && (!newData.child('active').exists() || newData.child('active').isBoolean()))"
+              ".validate": "!newData.exists() || ((!newData.child('balance').exists() || newData.child('balance').isNumber()) && (!newData.child('revision').exists() || (newData.child('revision').isNumber() && newData.child('revision').val() >= 0)) && (!newData.child('active').exists() || newData.child('active').isBoolean()))",
+              "pending": {
+                ".indexOn": [
+                  "createdAt"
+                ]
+              }
             }
           },
           "balances": {
@@ -281,7 +286,11 @@
             "$userKey": {
               "$itemKey": {
                 ".validate": "!newData.exists() || (newData.child('id').isString() && newData.child('productId').isString() && newData.child('ownerId').isString())"
-              }
+              },
+              ".indexOn": [
+                "usedAt",
+                "deliveryStatus"
+              ]
             }
           }
         },

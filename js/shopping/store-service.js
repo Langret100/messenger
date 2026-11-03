@@ -61,7 +61,7 @@ MiniTalk.Shopping.StoreService = (() => {
     scheduleCatalogRecheck([0, 4000, 12000, 30000, 60000, 120000][catalogRetryFailures]);
   }
 
-  MiniTalk.Events.on("rt:command",command=>{if(!["SHOP_GIFT","SHOP_DELIVERY_SHIPPING","SHOP_DELIVERY_COMPLETED","SHOP_DELIVERY_CANCELLED"].includes(command?.type))return;inventoryDirty=true;refreshInventory(true).catch(error=>console.warn("쇼핑 보관함 갱신 실패",error))});
+  MiniTalk.Events.on("rt:command",command=>{if(!["SHOP_GIFT","SHOP_DELIVERY_SHIPPING","SHOP_DELIVERY_COMPLETED","SHOP_DELIVERY_CANCELLED"].includes(command?.type))return;if(MiniTalk.Economy.Runtime?.isInventoryLive?.())return;inventoryDirty=true;refreshInventory(true).catch(error=>console.warn("쇼핑 보관함 갱신 실패",error))});
 
   // 경제 런타임은 현재 로그인 사용자의 Firebase 보관함을 실시간 구독해 economy:inventory로 전달합니다.
   // 이 이벤트를 놓치면 관리자 배송완료가 Firebase에는 즉시 저장돼도 화면은 예전 배송중 캐시를 유지하고,
@@ -146,7 +146,7 @@ MiniTalk.Shopping.StoreService = (() => {
     const request=(async()=>{
       const useFirebase=MiniTalk.Realtime?.getMode?.()==="firebase"&&MiniTalk.Economy.Runtime;
       const rows=(useFirebase
-        ?await MiniTalk.Economy.Runtime.inventory(currentUserId)
+        ?await MiniTalk.Economy.Runtime.inventory(currentUserId,{force})
         :await MiniTalk.AuthApi.shopInventory(currentUserId)).map(normalizeInventory).filter(item=>item.id);
       if(version!==inventoryVersion||activeUserId!==currentUserId)return[];
       // 이 조회가 시작된 뒤 더 최신 Firebase 실시간 스냅샷을 받았다면 오래된 조회 결과로 되돌리지 않습니다.
@@ -172,7 +172,7 @@ MiniTalk.Shopping.StoreService = (() => {
     shopActive=true;const current=user();hydrateCatalogCache();
     attachCatalog();
     const jobs=[refreshCatalog(false).catch(error=>{console.warn("상품 목록을 불러오지 못했습니다.",error);scheduleCatalogFailureRetry();return products()})];
-    if(current.user_id&&!current.isGuest&&(inventoryDirty||!Object.keys(objectValue(MiniTalk.Store.get("shopInventory"))).length))jobs.push(refreshInventory(true).then(rows=>{inventoryDirty=false;return rows}).catch(error=>{console.warn("보관함을 불러오지 못했습니다.",error);return inventory()}));
+    if(current.user_id&&!current.isGuest&&inventoryDirty)jobs.push(refreshInventory(true).then(rows=>{inventoryDirty=false;return rows}).catch(error=>{console.warn("보관함을 불러오지 못했습니다.",error);return inventory()}));
     return Promise.all(jobs)
   }
   function leave(){shopActive=false}

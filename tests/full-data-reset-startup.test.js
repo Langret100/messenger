@@ -12,7 +12,7 @@ class Ref{
  orderByChild(order){return new Ref(this.path,{...this.q,order})}orderByKey(){return this}
  startAt(start){return new Ref(this.path,{...this.q,start})}endAt(end){return new Ref(this.path,{...this.q,end})}
  limitToLast(last){return new Ref(this.path,{...this.q,last})}limitToFirst(first){return new Ref(this.path,{...this.q,first})}
- value(){if(this.path==='.info/connected')return true;const v=get(this.path);if(!Object.keys(this.q).length)return v;let rows=Object.entries(v||{}),value=([k,x])=>this.q.order?x?.[this.q.order]:k;rows.sort((a,b)=>value(a)<value(b)?-1:1);if(this.q.start!==undefined)rows=rows.filter(x=>value(x)>=this.q.start);if(this.q.end!==undefined)rows=rows.filter(x=>value(x)<=this.q.end);if(this.q.last)rows=rows.slice(-this.q.last);if(this.q.first)rows=rows.slice(0,this.q.first);return Object.fromEntries(rows)}
+ value(){if(this.path==='.info/connected')return true;const v=get(this.path);if(!Object.keys(this.q).length)return v;let rows=Object.entries(v||{}),value=([k,x])=>this.q.order?(x?.[this.q.order]??null):k;rows.sort((a,b)=>value(a)<value(b)?-1:1);if(this.q.start!==undefined)rows=rows.filter(x=>value(x)>=this.q.start);if(this.q.end!==undefined)rows=rows.filter(x=>value(x)<=this.q.end);if(this.q.last)rows=rows.slice(-this.q.last);if(this.q.first)rows=rows.slice(0,this.q.first);return Object.fromEntries(rows)}
  async once(){return new Snap(this.key,this.value())}
  async set(v){set(this.path,v);notify()}
  async update(patch){for(const[k,v]of Object.entries(patch))set([this.path,k].filter(Boolean).join('/'),v);notify()}

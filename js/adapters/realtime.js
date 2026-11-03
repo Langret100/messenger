@@ -9,7 +9,7 @@ MiniTalk.Realtime=(()=>{
   let initGeneration=0,transportReady=Promise.resolve("idle"),resolveTransportReady=null,requestedMessageRoom=null,roomListRequested=false,roomIndexReady=Promise.resolve();
   let currentProfiles={},legacyProfiles={},presenceCache={},roomsCache={},roomDirectoryCache={},memberRoomMemberships={};
   let roomCacheWriteQueued=false;
-  let messageGeneration=0;let messageUnsub=null,shopInventoryUnsub=null,shopInventoryFallback=false,serverCommandTimer=0,serverCommandPolling=false,serverCommandRepoll=false,groupRoomUnsubs=[];
+  let messageGeneration=0;let messageUnsub=null,shopInventoryUnsub=null,shopInventoryFallback=false,serverCommandTimer=0,serverCommandPolling=false,serverCommandRepoll=false,lastCommandPollAt=0,groupRoomUnsubs=[];
   const memberSummaryUnsubs=new Map();
   const unsubs=[];
   const handledCommands=new Set();
@@ -244,7 +244,7 @@ MiniTalk.Realtime=(()=>{
     shopInventoryUnsub?.();shopInventoryUnsub=null;shopInventoryFallback=false;
     while(unsubs.length){try{unsubs.pop()()}catch{}}
     if(heartbeat){clearInterval(heartbeat);heartbeat=null}
-    if(serverCommandTimer){clearInterval(serverCommandTimer);serverCommandTimer=0}serverCommandPolling=false;serverCommandRepoll=false;
+    if(serverCommandTimer){clearInterval(serverCommandTimer);serverCommandTimer=0}serverCommandPolling=false;serverCommandRepoll=false;lastCommandPollAt=0;
     if(storageHandler){removeEventListener("storage",storageHandler);storageHandler=null}
     if(channel){channel.close();channel=null}
     if(mode==="firebase"&&presenceRef){presenceRef.update({online:false,lastSeen:firebase.database.ServerValue.TIMESTAMP}).catch(()=>{});presenceRef=null}
@@ -441,7 +441,7 @@ MiniTalk.Realtime=(()=>{
     bind(presenceListRef,"child_removed",s=>{delete presenceCache[s.key];emit("presence",{...presenceCache})},"접속 상태를 읽지 못했습니다.");
 
     shopInventoryFallback=true;emit("shop-inventory",localGet(`shop.inventory.${user.user_id}`,{}));emit("tasks",{});
-    bind(db.ref(`signals/${commandSignalRoom(user.user_id)}/wakeup`),"value",snapshot=>{if(snapshot.exists())pollServerCommands()},"관리자 알림 신호를 읽지 못했습니다.");
+    bind(db.ref(`signals/${commandSignalRoom(user.user_id)}/wakeup`),"value",snapshot=>{if(snapshot.exists())pollServerCommands(true)},"관리자 알림 신호를 읽지 못했습니다.");
   }
 
   async function startLocal(){
@@ -451,9 +451,12 @@ MiniTalk.Realtime=(()=>{
     emit("rooms",localGet("rooms",{}));emit("profiles",localGet("profiles",{}));emit("tasks",localGet(`tasks.${user.user_id}`,{}));emit("shop-inventory",localGet(`shop.inventory.${user.user_id}`,{}));
   }
 
-  async function pollServerCommands(){
+  async function pollServerCommands(force=false){
     if(!user?.user_id||user.isGuest||!MiniTalk.AuthApi?.userCommands)return;
+    // Hidden Firebase clients still receive immediate wakeups; only the recovery poll is sparse.
+    if(!force&&mode==="firebase"&&document.visibilityState==="hidden"&&lastCommandPollAt>0&&Date.now()-lastCommandPollAt<300000)return;
     if(serverCommandPolling){serverCommandRepoll=true;return}
+    lastCommandPollAt=Date.now();
     serverCommandPolling=true;
     const coinRevision=MiniTalk.Economy.CoinWallet?.revision?.() ?? 0;
     const commandGeneration=initGeneration,commandUserId=user.user_id;
@@ -477,14 +480,16 @@ MiniTalk.Realtime=(()=>{
         MiniTalk.Economy.CoinWallet?.setServerSnapshot?.(Number(commandState.coin),coinRevision,"command-sync");
       }else if(hasCoinCommand)MiniTalk.Economy.CoinWallet?.refresh?.(true).catch(()=>{});
       if(ack.length)await MiniTalk.AuthApi.userCommands(commandUserId,ack);
-    }catch(error){console.warn("서버 명령 확인 실패",error)}finally{if(commandGeneration===initGeneration){serverCommandPolling=false;if(serverCommandRepoll){serverCommandRepoll=false;queueMicrotask(pollServerCommands)}}}
+    }catch(error){console.warn("서버 명령 확인 실패",error)}finally{if(commandGeneration===initGeneration){serverCommandPolling=false;if(serverCommandRepoll){serverCommandRepoll=false;queueMicrotask(()=>pollServerCommands(true))}}}
   }
   function startServerCommandPolling(){
     const saved=localGet(`server.tasks.${user.user_id}`,{});if(Object.keys(saved).length)emit("tasks",{...(MiniTalk.Store.get("tasks")||{}),...saved});
     /* Firebase wakeup 신호는 즉시 반응용으로 유지합니다.
-     * Apps Script 명령 큐는 Firebase wakeup 신호의 보조 복구용으로만 30초마다 확인합니다.
+     * Apps Script 명령 큐는 보조 복구용이며, 화면 표시 중 30초/숨김 중 5분 간격입니다.
      * 이 폴링은 Apps Script 요청이며 Firebase Realtime Database 다운로드량과는 별개입니다. */
     pollServerCommands();
+    const onVisible=()=>{if(document.visibilityState!=="hidden")pollServerCommands(true)};
+    document.addEventListener?.("visibilitychange",onVisible);unsubs.push(()=>document.removeEventListener?.("visibilitychange",onVisible));
     if(!serverCommandTimer)serverCommandTimer=setInterval(pollServerCommands,30000);
   }
 
@@ -854,11 +859,28 @@ MiniTalk.Realtime=(()=>{
     await awaitTransport();const clean=safeCloudPath(path),orderBy=String(options.orderByChild||""),limitFirst=Math.max(0,Number(options.limitToFirst)||0),limitLast=Math.max(0,Number(options.limitToLast)||0);
     if(mode==="firebase"&&db){let query=db.ref(clean);if(orderBy)query=query.orderByChild(orderBy);if(options.startAt!==undefined)query=options.startKey!==undefined?query.startAt(options.startAt,String(options.startKey)):query.startAt(options.startAt);if(options.endAt!==undefined)query=options.endKey!==undefined?query.endAt(options.endAt,String(options.endKey)):query.endAt(options.endAt);if(limitFirst)query=query.limitToFirst(limitFirst);if(limitLast)query=query.limitToLast(limitLast);const snap=await query.once("value"),rows=[];snap.forEach(child=>{rows.push({key:child.key,value:child.val()})});return rows}
     const source=localGet(`cloud.${clean}`,{}),rows=Object.entries(source&&typeof source==="object"&&!Array.isArray(source)?source:{}).map(([key,value])=>({key,value}));
-    const valueOf=row=>orderBy?row.value?.[orderBy]:row.key;rows.sort((a,b)=>{const av=valueOf(a),bv=valueOf(b);return av===bv?String(a.key).localeCompare(String(b.key)):(av<bv?-1:1)});let filtered=rows;if(options.startAt!==undefined)filtered=filtered.filter(row=>valueOf(row)>options.startAt||(valueOf(row)===options.startAt&&(!options.startKey||String(row.key)>=String(options.startKey))));if(options.endAt!==undefined)filtered=filtered.filter(row=>valueOf(row)<options.endAt||(valueOf(row)===options.endAt&&(!options.endKey||String(row.key)<=String(options.endKey))));if(limitFirst)filtered=filtered.slice(0,limitFirst);if(limitLast)filtered=filtered.slice(-limitLast);return filtered
+    const valueOf=row=>orderBy?(row.value?.[orderBy]??null):row.key;
+    const rank=v=>v==null?0:v===false?1:v===true?2:typeof v==="number"?3:typeof v==="string"?4:5;
+    const cmp=(a,b)=>rank(a)!==rank(b)?rank(a)-rank(b):(a===b||rank(a)===5?0:a<b?-1:1);
+    rows.sort((a,b)=>cmp(valueOf(a),valueOf(b))||cmp(String(a.key),String(b.key)));let filtered=rows;
+    if(options.startAt!==undefined)filtered=filtered.filter(row=>cmp(valueOf(row),options.startAt)>0||(cmp(valueOf(row),options.startAt)===0&&(!options.startKey||String(row.key)>=String(options.startKey))));
+    if(options.endAt!==undefined)filtered=filtered.filter(row=>cmp(valueOf(row),options.endAt)<0||(cmp(valueOf(row),options.endAt)===0&&(!options.endKey||String(row.key)<=String(options.endKey))));
+    if(limitFirst)filtered=filtered.slice(0,limitFirst);if(limitLast)filtered=filtered.slice(-limitLast);return filtered
+
   }
-  function cloudSubscribe(path,listener){
+  function cloudSubscribe(path,listener,options={}){
     const clean=safeCloudPath(path);
-    return deferSubscription(()=>{if(mode==="firebase"&&db){const ref=db.ref(clean),fn=s=>listener(s.val());ref.on("value",fn);return()=>ref.off("value",fn)}listener(localGet(`cloud.${clean}`,null));return()=>{}})
+    return deferSubscription(()=>{
+      if(mode==="firebase"&&db){
+        let ref=db.ref(clean);if(options.orderByChild)ref=ref.orderByChild(String(options.orderByChild));
+        if(options.startAt!==undefined)ref=ref.startAt(options.startAt);if(options.endAt!==undefined)ref=ref.endAt(options.endAt);
+        if(Number(options.limitToLast)>0)ref=ref.limitToLast(Number(options.limitToLast));
+        const fn=s=>listener(s.val()),onError=error=>{console.warn("실시간 자료 구독 실패",clean,error);options.onError?.(error)};
+        ref.on("value",fn,onError);return()=>ref.off("value",fn);
+      }
+      if(options.orderByChild||options.startAt!==undefined||options.endAt!==undefined||options.limitToLast){let stopped=false;cloudQueryChildren(clean,options).then(rows=>{if(!stopped)listener(Object.fromEntries(rows.map(row=>[row.key,row.value])))}).catch(error=>options.onError?.(error));return()=>{stopped=true};}
+      listener(localGet(`cloud.${clean}`,null));return()=>{};
+    })
   }
   function cloudSubscribeChildren(path,{added,changed,removed}={}){
     const clean=safeCloudPath(path);

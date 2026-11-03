@@ -9,11 +9,12 @@ function build(subject,memory){
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(sourceRoot,'js/tasks/daily-quest-clock.js'),'utf8'),ctx);
   let source=fs.readFileSync(path.join(sourceRoot,`js/tasks/daily-${subject}-quest.js`),'utf8');
-  source=source.replace('return { render, generate,','return { openMission, render, generate,').replace('const current = questions[index];','const current = questions[index];globalThis.displayed=current;');
+  source=source.replace('return { render, generate,','return { syncProgress, openMission, render, generate,').replace('const current = questions[index];','const current = questions[index];globalThis.displayed=current;');
   vm.runInContext(source,ctx);
   ctx.quest=ctx.MiniTalk.Tasks[subject==='math'?'DailyMathQuest':'DailyKoreanQuest'];return ctx;
 }
-(async()=>{
+module.exports={build,all};
+if(require.main===module)(async()=>{
  for(const subject of ['math','korean']){
   const memory=new Map(),a=build(subject,memory),b=build(subject,memory);
   for(const mission of a.quest.missions()){
@@ -45,7 +46,7 @@ function build(subject,memory){
    assert(!a.closed,'first wrong answer should replace the question');
    assert.notStrictEqual(key(a.displayed),wrongFirst,'wrong-answer replacement repeated question');
    wrong=all('.quest-choice',a.body).find(n=>n.textContent!==a.displayed.answer);await wrong.onclick();a.flush();
-   assert(a.closed,'second wrong answer should close/reset mission');
+   assert(!a.closed,'second wrong answer must still allow another question');wrong=all('.quest-choice',a.body).find(n=>n.textContent!==a.displayed.answer);await wrong.onclick();a.flush();assert(a.closed,'third wrong answer should lock the mission');
    assert.strictEqual(memory.get(progressKey).correct[mission.id],0,'two-strike progress must reset');
   }
  }

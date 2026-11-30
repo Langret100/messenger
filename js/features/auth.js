@@ -95,14 +95,14 @@ MiniTalk.Features.Auth=(()=>{
     host?.classList.remove("hidden");
     if(host)render(host);
   }
-  // 현재 계정만 재인증한다. 로그인 화면/코인/실시간 연결을 다시 시작하지 않는다.
-  async function refreshNotebookSession(password){
+  // 마법노트를 열 때만 서버가 서명한 갱신권을 사용한다. 비밀번호 입력/저장 없음.
+  async function refreshNotebookSession(){
     const current=MiniTalk.Store.get("user");
-    if(!current?.user_id||current.isGuest)throw new Error("모아루 계정으로 로그인해 주세요.");
-    const verified=await MiniTalk.AuthApi.login(current.username,password);
+    if(!current?.user_id||current.isGuest||!current.notebookRefresh)throw Object.assign(new Error("모아루 로그인 필요"),{code:"NOTE_LOGIN_REQUIRED"});
+    const verified=await MiniTalk.AuthApi.refreshNotebook(current.notebookRefresh);
     const active=MiniTalk.Store.get("user");
-    if(!active||active.user_id!==current.user_id||verified.user_id!==current.user_id)throw new Error("현재 로그인 계정이 변경되었습니다.");
-    if(typeof verified.notebookSession!=="string"||!verified.notebookSession.trim())throw new Error("로그인 서버가 마법노트 인증 토큰을 발급하지 않았습니다. 관리자에게 서버 연동 확인을 요청해 주세요.");
+    if(!active||active.isGuest||active.user_id!==current.user_id||active.notebookRefresh!==current.notebookRefresh||verified.user_id!==current.user_id)throw Object.assign(new Error("로그인 계정 변경"),{code:"NOTE_LOGIN_REQUIRED"});
+    if(typeof verified.notebookSession!=="string"||!verified.notebookSession.trim())throw new Error("마법노트 토큰 누락");
     const updated={...active,notebookSession:verified.notebookSession};
     rememberedUser=updated;
     MiniTalk.Persistence.set(KEY,updated);

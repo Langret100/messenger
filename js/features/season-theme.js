@@ -230,6 +230,7 @@ function refreshEmoji(root){root.ownerDocument.querySelectorAll('[data-season-em
 
 const controlLoads=new Map();
 function prepareControls(root){
+ root.style.setProperty("--magicnote-atlas",`url("${new URL("assets/magicnote-seasons.webp",document.baseURI).href}")`);
  for(const [key,src] of [['seasonNavReady','assets/season-controls.webp?v=4'],['seasonUtilityReady','assets/season-utility.webp?v=7'],['seasonMagicnoteReady','assets/magicnote-seasons.webp'],['seasonBlockfieldReady','assets/blockfield-seasons.webp']]){
   if(!controlLoads.has(src))controlLoads.set(src,new Promise((resolve,reject)=>{const image=new Image();image.onload=()=>resolve();image.onerror=()=>{controlLoads.delete(src);reject();};image.src=new URL(src,document.baseURI).href;}));
   controlLoads.get(src).then(()=>{root.dataset[key]='true';}).catch(()=>{});

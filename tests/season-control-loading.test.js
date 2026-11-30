@@ -1,10 +1,13 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),path=require('path');
 const pending=[],styles=[];
-const root={dataset:{},style:{removeProperty(){},setProperty(){}}};
+const properties={};
+const root={dataset:{},style:{removeProperty(){},setProperty(k,v){properties[k]=v}}};
 const document={documentElement:root,baseURI:'https://example.test/',head:{append(s){styles.push(s)}},getElementById(id){return id==='messenger-season-style'?styles[0]:null},querySelectorAll(){return []},createElement(){return {}},addEventListener(){}};
 root.ownerDocument=document;
 const ctx={console,URL,Intl,Date,Map,WeakMap,WeakSet,document,Image:class{set src(src){this.url=src;pending.push(this)}},MiniTalk:{Persistence:{get(){return {theme:'light'}}}}};ctx.window=ctx;
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../js/features/season-theme.js'),'utf8'),ctx);
+assert.equal(properties["--magicnote-atlas"],'url("https://example.test/assets/magicnote-seasons.webp")');
+assert(fs.readFileSync(path.join(__dirname,"../css/features/tools.css"),"utf8").includes("var(--magicnote-atlas)"));
 assert.equal(root.dataset.seasonNavReady,undefined);
 assert.equal(root.dataset.seasonUtilityReady,undefined);
 assert.equal(pending.length,4);

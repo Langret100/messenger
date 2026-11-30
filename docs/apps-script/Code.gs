@@ -205,6 +205,9 @@ function moaruDoPost_(e) {
       case "login":
         return login_(data);
 
+      case "magicnote_refresh":
+        return refreshMagicNoteSession_(data);
+
       case "board_write":
         return boardWrite_(data);
 
@@ -571,7 +574,9 @@ function signup_(data) {
     username: username,
     nickname: nickname,
     coin: Number(coinAccount.coin) || 0,
-    coin_account_created: coinAccount.created === true
+    coin_account_created: coinAccount.created === true,
+    notebook_session: issueMagicNoteSession_(userId, nickname || username),
+    notebook_refresh: issueMagicNoteRefresh_(userId, password)
   });
   } finally { lock.releaseLock(); }
 }
@@ -630,7 +635,9 @@ function login_(data) {
         username: rowUsername,
         nickname: rowNickname,
         coin: loginCoin,
-        last_login: lastLogin
+        last_login: lastLogin,
+        notebook_session: issueMagicNoteSession_(rowUserId, rowNickname || rowUsername),
+        notebook_refresh: issueMagicNoteRefresh_(rowUserId, rowPassword)
       });
     }
   }
@@ -1546,4 +1553,74 @@ function gameBestStatus_(param) {
     best: best,
     games: results
   });
+}
+
+
+// MagicNote: only call after successful server-side credential verification.
+function issueMagicNoteSession_(userId, displayName) {
+  try {
+    const secret = PropertiesService.getScriptProperties().getProperty("MAGICNOTE_SESSION_SECRET");
+    if (typeof secret !== "string" || secret.length < 32) return null;
+    const sub = String(userId || "");
+    if (!sub || sub.length > 80) return null;
+    const name = String(displayName || sub).slice(0, 40);
+    const iat = Math.floor(Date.now() / 1000);
+    const payload = JSON.stringify({aud:"moaru-magicnote",sub:sub,name:name,iat:iat,exp:iat+8*60*60});
+    const body = Utilities.base64EncodeWebSafe(payload, Utilities.Charset.UTF_8).replace(/=+$/, "");
+    const mac = Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(body, secret, Utilities.Charset.UTF_8)).replace(/=+$/, "");
+    return body + "." + mac;
+  } catch (_) {
+    // Do not expose secret or token; existing Moaru login must still succeed.
+    console.warn("MAGICNOTE_SESSION_ISSUE_FAILED");
+    return null;
+  }
+}
+
+
+// MagicNote refresh: fixed 30-day lifetime, separate audience, password changes invalidate it.
+function magicNoteRefreshMac_(text, secret) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(text, secret, Utilities.Charset.UTF_8)).replace(/=+$/, "");
+}
+function magicNoteRefreshEqual_(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < a.length; i++) mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return mismatch === 0;
+}
+function issueMagicNoteRefresh_(userId, password) {
+  try {
+    const secret = PropertiesService.getScriptProperties().getProperty("MAGICNOTE_SESSION_SECRET");
+    const sub = String(userId || "");
+    if (!secret || secret.length < 32 || !sub || sub.length > 80) return null;
+    const iat = Math.floor(Date.now() / 1000);
+    const credential = magicNoteRefreshMac_("magicnote-refresh-password:" + JSON.stringify([sub, String(password)]), secret);
+    const claims = {aud:"moaru-magicnote-refresh", sub:sub, iat:iat, exp:iat+30*86400, credential:credential};
+    const body = Utilities.base64EncodeWebSafe(JSON.stringify(claims), Utilities.Charset.UTF_8).replace(/=+$/, "");
+    return body + "." + magicNoteRefreshMac_(body, secret);
+  } catch (_) { return null; }
+}
+function refreshMagicNoteSession_(data) {
+  const denied = () => jsonResponse_({ok:false,error:"NOTE_LOGIN_REQUIRED"});
+  try {
+    const secret = PropertiesService.getScriptProperties().getProperty("MAGICNOTE_SESSION_SECRET");
+    const token = data && data.refresh_token;
+    if (!secret || secret.length < 32 || typeof token !== "string" || token.length > 2048) return denied();
+    const parts = token.split(".");
+    if (parts.length !== 2 || !/^[A-Za-z0-9_-]+$/.test(parts[0]) || !/^[A-Za-z0-9_-]+$/.test(parts[1])) return denied();
+    const body = parts[0];
+    if (!magicNoteRefreshEqual_(magicNoteRefreshMac_(body, secret), parts[1])) return denied();
+    const claims = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(body + "=".repeat((4-body.length%4)%4))).getDataAsString("UTF-8"));
+    const now = Math.floor(Date.now() / 1000);
+    if (claims.aud !== "moaru-magicnote-refresh" || typeof claims.sub !== "string" || !claims.sub || claims.sub.length > 80 || !Number.isSafeInteger(claims.iat) || !Number.isSafeInteger(claims.exp) || claims.iat > now + 60 || claims.exp <= now || claims.exp <= claims.iat || claims.exp - claims.iat > 30*86400) return denied();
+    const sheet = getSheet_(LOGIN_SHEET), last = sheet.getLastRow();
+    if (last < 2) return denied();
+    const rows = sheet.getRange(2,1,last-1,4).getValues();
+    const matches = rows.filter(row => String(row[0] || "").trim() === claims.sub);
+    if (matches.length !== 1) return denied();
+    const row = matches[0];
+    const currentCredential = magicNoteRefreshMac_("magicnote-refresh-password:" + JSON.stringify([claims.sub, String(row[2] || "").trim()]), secret);
+    if (!magicNoteRefreshEqual_(currentCredential, claims.credential)) return denied();
+    const session = issueMagicNoteSession_(claims.sub, String(row[3] || row[1] || claims.sub).trim());
+    return session ? jsonResponse_({ok:true,user_id:claims.sub,notebook_session:session}) : denied();
+  } catch (_) { return jsonResponse_({ok:false,error:"NOTE_REFRESH_FAILED"}); }
 }

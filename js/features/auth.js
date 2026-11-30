@@ -2,9 +2,34 @@
 MiniTalk.Features=MiniTalk.Features||{};
 MiniTalk.Features.Auth=(()=>{
   const KEY="session.user",LAST_ID_KEY="auth.lastUsername";
-  let rememberedUser=null,pendingLogin=null;
+  let rememberedUser=null,pendingLogin=null,activeNotice=null;
   // 창 닫기/화면 교체는 진행 중인 로그인 응답의 반영만 취소합니다. 서버 추가 요청 없음.
-  function cancelPendingLogin(){const job=pendingLogin;pendingLogin=null;job?.cancel();}
+  function clearNotice(){
+    const notice=activeNotice;activeNotice=null;
+    if(!notice)return;
+    clearTimeout(notice.fadeTimer);clearTimeout(notice.removeTimer);notice.node.remove();
+  }
+  // 로그인 실패 안내는 앱 중앙에만 표시하며, PiP로 이동하는 appShell과 함께 이동합니다.
+  function showNotice(host,msg,text){
+    clearNotice();
+    const doc=host.ownerDocument,shell=host.closest?.("#appShell");
+    if(!doc||!shell){msg.textContent=text;return;}
+    msg.textContent="";
+    const node=doc.createElement("div");node.id="authCenterNotice";node.setAttribute("role","alert");
+    node.style.cssText="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:65000;box-sizing:border-box;width:max-content;max-width:calc(100% - 32px);padding:13px 18px;border:1px solid var(--line-strong, #aaa);border-radius:14px;background:var(--surface-raised, #fff);color:var(--text, #172033);box-shadow:0 6px 24px rgba(0,0,0,.24);font-size:14px;font-weight:600;line-height:1.5;text-align:center;overflow-wrap:anywhere;pointer-events:none;";
+    shell.append(node);node.textContent=text;
+    const reduce=doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    const intro=reduce?0:180,outro=reduce?0:280;
+    const notice={node,fadeTimer:0,removeTimer:0};activeNotice=notice;
+    if(intro)node.animate?.([{opacity:0,transform:"translate(-50%,-50%) translateY(6px)"},{opacity:1,transform:"translate(-50%,-50%)"}],{duration:intro,easing:"ease-out"});
+    notice.fadeTimer=setTimeout(()=>{
+      if(activeNotice!==notice)return;
+      if(!outro){clearNotice();return;}
+      node.animate?.([{opacity:1},{opacity:0}],{duration:outro,easing:"ease-in-out",fill:"forwards"});
+      notice.removeTimer=setTimeout(()=>{if(activeNotice===notice)clearNotice()},outro);
+    },intro+2000);
+  }
+  function cancelPendingLogin(){const job=pendingLogin;pendingLogin=null;job?.cancel();clearNotice();}
 
   function save(user,verifiedRows=null){
     // 로그인 세션은 신원 정보만 보존합니다. 코인 잔액은 CoinWallet의 서버 스냅샷이 단독 관리합니다.
@@ -51,17 +76,17 @@ MiniTalk.Features.Auth=(()=>{
     };
 
     toggle.onclick=()=>{
-      if(busy)return;signup=!signup;
+      if(busy)return;clearNotice();signup=!signup;
       host.querySelector("#nickField").classList.toggle("hidden",!signup);
       login.textContent=signup?"회원가입":"로그인";
       toggle.textContent=signup?"로그인":"회원가입";
       msg.textContent=""
     };
     form.addEventListener("submit",async event=>{
-      event.preventDefault();if(busy)return;
+      event.preventDefault();if(busy)return;clearNotice();
       const id=host.querySelector("#authId").value.trim(),password=host.querySelector("#authPw").value;
       const canReuse=!signup&&rememberedUser?.user_id&&id===String(rememberedUser.username||"")&&!password;
-      if(!id||(!password&&!canReuse)){msg.textContent="아이디와 비밀번호를 입력하세요.";return}
+      if(!id||(!password&&!canReuse)){showNotice(host,msg,"아이디와 비밀번호를 입력하세요.");return}
       const previous=rememberedUser;
       setBusy(true);const endLoading=MiniTalk.UI.Shell.beginLoading?.()||(()=>{});
       let ended=false;
@@ -87,12 +112,12 @@ MiniTalk.Features.Auth=(()=>{
           const current=MiniTalk.Persistence.get(KEY);
           if(current?.user_id===previous?.user_id&&current?.username===previous?.username&&current?.notebookRefresh===previous?.notebookRefresh)MiniTalk.Persistence.remove(KEY);
           if(rememberedUser?.user_id===previous?.user_id&&rememberedUser?.username===previous?.username&&rememberedUser?.notebookRefresh===previous?.notebookRefresh){rememberedUser=null;host.querySelector("#authPw").placeholder="비밀번호";}
-          msg.textContent="등록된 계정이 없습니다. 관리자에게 확인해 주세요.";
-        }else msg.textContent=error.message||"인증에 실패했습니다.";
+          finish();showNotice(host,msg,"등록된 계정이 없습니다. 관리자에게 확인해 주세요.");
+        }else {finish();showNotice(host,msg,error.message||"인증에 실패했습니다.");}
         setBusy(false)
       }finally{if(pendingLogin===job)pendingLogin=null;finish()}
     });
-    guest.onclick=()=>{if(busy)return;setBusy(true);save({user_id:`guest-${crypto.randomUUID().slice(0,8)}`,username:"guest",nickname:"게스트",isGuest:true})};
+    guest.onclick=()=>{if(busy)return;clearNotice();setBusy(true);save({user_id:`guest-${crypto.randomUUID().slice(0,8)}`,username:"guest",nickname:"게스트",isGuest:true})};
     if(installButton)installButton.onclick=async()=>{if(MiniTalk.WindowMode.canInstall?.()){installButton.disabled=true;try{const outcome=await MiniTalk.WindowMode.install();MiniTalk.UI.Shell.toast(outcome==="accepted"?"모아루 앱 설치를 시작했습니다.":"앱 설치를 취소했습니다.")}catch(error){MiniTalk.UI.Shell.toast(error.message||"앱 설치를 시작하지 못했습니다.")}finally{installButton.disabled=false}return}showInstallGuide()};
     setTimeout(()=>host.querySelector(lastId?"#authPw":"#authId")?.focus(),0)
   }

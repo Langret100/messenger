@@ -50,9 +50,7 @@ MiniTalk.UI.Shell=(()=>{
     try{
       /* 인증 응답 직후에는 첫 대화 화면 DOM을 먼저 완성합니다. */
       renderNav();
-      const invite = globalThis.location?.search;
-      const openNotebook = !user.isGuest && invite && new URLSearchParams(invite).has("noteInvite");
-      await MiniTalk.Router.go(openNotebook ? "magicnote" : "chats");
+      await MiniTalk.Router.go("chats");
       MiniTalk.Features.Admin?.applyStoredLock?.();
       /*
        * 로그인 완료는 인증 성공 + 작업공간 UI 생성으로 끝납니다.

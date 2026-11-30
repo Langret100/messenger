@@ -95,6 +95,6 @@ MiniTalk.Features.Auth=(()=>{
     host?.classList.remove("hidden");
     if(host)render(host);
   }
-  function logout(){MiniTalk.AdminSession?.clear?.();MiniTalk.Economy.Runtime?.stop?.();MiniTalk.Realtime.cleanup?.();MiniTalk.Persistence.remove(KEY);rememberedUser=null;location.reload()}
+  function logout(){void fetch("/api/magicnote/session",{method:"DELETE",keepalive:true}).catch(()=>{});MiniTalk.AdminSession?.clear?.();MiniTalk.Economy.Runtime?.stop?.();MiniTalk.Realtime.cleanup?.();MiniTalk.Persistence.remove(KEY);rememberedUser=null;location.reload()}
   return{render,restore,returnToLogin,logout};
 })();

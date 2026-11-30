@@ -4,11 +4,12 @@
  * - 이미지/음원: 캐시 우선
  * - 외부 API와 Firebase 요청은 가로채지 않음
  */
-const CACHE = "moaru-runtime-bundle-146-20261103-firebase-cleanup";
+const CACHE = "moaru-runtime-bundle-148-magicnote-icons";
 const CORE = [
   "./js/ui/video-codec.js",
   "./js/ui/image-codec.js",
   "./assets/blockfield-seasons.webp",
+  "./assets/magicnote-seasons.webp",
   "./assets/season-controls.webp",
   "./assets/season-utility.webp",
   "./js/features/season-theme.js",
@@ -47,6 +48,7 @@ const CORE = [
   "./js/adapters/data-cache.js",
   "./js/adapters/server-generation.js",
   "./js/adapters/auth-api.js",
+  "./js/features/magicnote.js",
   "./js/adapters/realtime.js",
   "./js/adapters/window-mode.js",
   "./js/adapters/mobile-immersive.js",
@@ -183,6 +185,7 @@ self.addEventListener("fetch", event => {
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
   if (url.origin !== location.origin) return;
+  if (url.pathname.startsWith("/api/magicnote/")) return;
 
   if (event.request.mode === "navigate") {
     event.respondWith(

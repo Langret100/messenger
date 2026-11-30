@@ -95,3 +95,19 @@
   .tools-screen .tool-label strong{font-size:10px;line-height:1.28}
   .tools-screen .tool-label small{font-size:7.5px;line-height:1.3}
 }
+:root .modern-tool-grid .modern-tool .tool-glyph.magicnote-glyph{
+  flex:none;
+  width:42px;
+  height:42px;
+  background:transparent url("../../assets/magicnote-seasons.webp") var(--magicnote-season,0%) center / 800% 100% no-repeat!important;
+  border:0!important;
+  box-shadow:none!important;
+}
+:root[data-season="summer"]{--magicnote-season:14.285714%}
+:root[data-season="autumn"]{--magicnote-season:28.571429%}
+:root[data-season="winter"]{--magicnote-season:42.857143%}
+:root[data-season="halloween"]{--magicnote-season:57.142857%}
+:root[data-season="christmas"]{--magicnote-season:71.428571%}
+:root[data-season="seollal"]{--magicnote-season:85.714286%}
+:root[data-season="chuseok"]{--magicnote-season:100%}
+.addon-alarm-icon{color:var(--accent,#68463b);margin-right:.4em}

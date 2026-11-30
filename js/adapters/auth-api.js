@@ -84,11 +84,11 @@ MiniTalk.AuthApi = (() => {
     async login(username, password) {
       const data = await post({ mode: "login", username, password });
       const coin = data.coin !== undefined ? balanceValue(data.coin) : null;
-      return { user_id: data.user_id, username, nickname: data.nickname || username, ...(coin !== null ? { coin } : {}) };
+      return { user_id: data.user_id, username, notebookSession:data.notebook_session||null, nickname: data.nickname || username, ...(coin !== null ? { coin } : {}) };
     },
     async signup(username, password, nickname) {
       const data = await post({ mode: "signup", username, password, nickname });
-      return { user_id: data.user_id, username, nickname: data.nickname || nickname || username, coin: balanceValue(data.coin), coinAccountCreated: data.coin_account_created === true };
+      return { user_id: data.user_id, username, notebookSession:data.notebook_session||null, nickname: data.nickname || nickname || username, coin: balanceValue(data.coin), coinAccountCreated: data.coin_account_created === true };
     },
     async coinStatus(user_id) {
       const data = await post({ mode: "coin_status", user_id });

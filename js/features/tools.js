@@ -7,7 +7,7 @@ MiniTalk.Features.Tools = (() => {
   let activeDragList = null;
   const items = [
     { id: "tarot", icon: "✧", title: "오늘의 타로", description: "카드를 뽑아 보는 운세" },
-    { id: "alarm", icon: "◉", title: "알람", description: "원하는 시간에 알림" },
+    { id: "magicnote", icon: "📓", title: "마법노트", description: "같이 적어보는 공책" },
     { id: "blockfield", icon: "▦", title: "블록 필드", description: "함께 꾸미는 세상" },
     { id: "playground", icon: "↗", title: "온라인 놀이터", description: "친구와 온라인으로 놀기" },
     { id: "timetable", icon: "▦", title: "오늘의 시간표", description: "이미지로 함께 갱신" },
@@ -17,7 +17,7 @@ MiniTalk.Features.Tools = (() => {
   /* 분기문을 늘리지 않도록 도구 ID와 실행 모듈을 명시적으로 연결합니다. */
   const actions = {
     tarot: () => MiniTalk.Tools.TarotView.open(),
-    alarm: () => MiniTalk.Tools.TimerAlarm.openAlarm(),
+    magicnote: () => MiniTalk.Features?.MagicNote?.open() || MiniTalk.Router.go("magicnote"),
     profile: () => MiniTalk.Tools.ProfileEditor.open(refreshIfVisible),
     timetable: () => MiniTalk.Tools.ClassInfo.openTimetable(),
     lunch: () => MiniTalk.Tools.ClassInfo.openLunch(),
@@ -202,7 +202,7 @@ MiniTalk.Features.Tools = (() => {
       sectionLabel("더보기", "", "compact-section-label"),
       D.el("section", { class: "tool-shortcuts section-card" }, [
         shortcut("▣", "게임", "미니게임 5개", () => MiniTalk.Router.go("games")),
-        shortcut("↗", "관련 링크", "자주 쓰는 사이트와 놀이", () => MiniTalk.Router.go("links"))
+        shortcut("↗", "추가 기능", "알람과 자주 쓰는 도구", () => MiniTalk.Router.go("links"))
       ])
     );
     view.append(list);
@@ -228,7 +228,7 @@ MiniTalk.Features.Tools = (() => {
       class: `tool-button modern-tool${item.id === "blockfield" ? " blockfield-tool" : ""}`,
       ...(linked ? { href: item.url, target: "_blank", rel: "noopener noreferrer", "aria-label": `${item.title} 새 창으로 열기` } : { type: "button", onclick: () => open(item.id) })
     }, [
-      D.el("span", { class: "tool-glyph", text: item.icon }),
+      D.el("span", { class: item.id==="magicnote"?"tool-glyph magicnote-glyph":"tool-glyph", text: item.id==="magicnote"?"":item.icon }),
       D.el("span", { class: "tool-label" }, [
         D.el("strong", { text: item.title }),
         D.el("small", { class: "muted", text: item.description })

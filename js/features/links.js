@@ -91,7 +91,7 @@ MiniTalk.Features.Links=(()=>{
 
   function render(host){
     cleanup();
-    MiniTalk.UI.Shell.setHeader("관련 링크",[],{back:()=>MiniTalk.Router.go("tools")});
+    MiniTalk.UI.Shell.setHeader("추가 기능",[],{back:()=>MiniTalk.Router.go("tools")});
     const D=MiniTalk.UI.Dom,sites=Array.isArray(MiniTalkConfig.sites)?MiniTalkConfig.sites:[];
     const isPlay=s=>s.category==="play"||s.tool==="face-toy"||s.name==="동작 인식 게임";
     const play=sites.filter(isPlay),links=sites.filter(s=>!isPlay(s));
@@ -106,12 +106,18 @@ MiniTalk.Features.Links=(()=>{
     ]));
     const playGroup=group("놀이 · 활동","모아루 옆에서 별도 창으로 즐길 수 있어요",play);
     const linkGroup=group("자주 쓰는 사이트","검색·수업·제작 사이트 바로가기",links);
+    const alarm=D.el("button",{type:"button",class:"button secondary site-link-card"},[
+      D.el("span",{class:"addon-alarm-icon","aria-hidden":"true",text:"◉"}),
+      D.el("span",{text:"알람 · 원하는 시간에 알림"})
+    ]);
+    alarm.onclick=()=>MiniTalk.Tools.TimerAlarm.openAlarm();
+    list.append(alarm);
     if(playGroup)list.append(playGroup);
     if(linkGroup)list.append(linkGroup);
     view.append(list);host.replaceChildren(view);
     MiniTalk.UI.DragScroll?.bind?.(list,{allowInteractive:".site-link-card"});activeList=list;
   }
 
-  return{id:"links",title:"관련 링크",icon:"🔗",nav:false,render,leave:cleanup,_test:{isMobileBrowser,popupBounds,safePopupName}};
+  return{id:"links",title:"추가 기능",icon:"🔗",nav:false,render,leave:cleanup,_test:{isMobileBrowser,popupBounds,safePopupName}};
 })();
 MiniTalk.Registry.register(MiniTalk.Features.Links);

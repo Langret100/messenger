@@ -95,6 +95,20 @@ MiniTalk.Features.Auth=(()=>{
     host?.classList.remove("hidden");
     if(host)render(host);
   }
-  function logout(){void fetch("/api/magicnote/session",{method:"DELETE",keepalive:true}).catch(()=>{});MiniTalk.AdminSession?.clear?.();MiniTalk.Economy.Runtime?.stop?.();MiniTalk.Realtime.cleanup?.();MiniTalk.Persistence.remove(KEY);rememberedUser=null;location.reload()}
-  return{render,restore,returnToLogin,logout};
+  // 현재 계정만 재인증한다. 로그인 화면/코인/실시간 연결을 다시 시작하지 않는다.
+  async function refreshNotebookSession(password){
+    const current=MiniTalk.Store.get("user");
+    if(!current?.user_id||current.isGuest)throw new Error("모아루 계정으로 로그인해 주세요.");
+    const verified=await MiniTalk.AuthApi.login(current.username,password);
+    const active=MiniTalk.Store.get("user");
+    if(!active||active.user_id!==current.user_id||verified.user_id!==current.user_id)throw new Error("현재 로그인 계정이 변경되었습니다.");
+    if(typeof verified.notebookSession!=="string"||!verified.notebookSession.trim())throw new Error("로그인 서버가 마법노트 인증 토큰을 발급하지 않았습니다. 관리자에게 서버 연동 확인을 요청해 주세요.");
+    const updated={...active,notebookSession:verified.notebookSession};
+    rememberedUser=updated;
+    MiniTalk.Persistence.set(KEY,updated);
+    MiniTalk.Store.set("user",updated);
+    return updated;
+  }
+  function logout(){MiniTalk.Features.MagicNote?.cancel?.();void fetch("/api/magicnote/session",{method:"DELETE",keepalive:true}).catch(()=>{});MiniTalk.AdminSession?.clear?.();MiniTalk.Economy.Runtime?.stop?.();MiniTalk.Realtime.cleanup?.();MiniTalk.Persistence.remove(KEY);rememberedUser=null;location.reload()}
+  return{render,restore,returnToLogin,logout,refreshNotebookSession};
 })();

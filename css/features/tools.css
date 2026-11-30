@@ -99,6 +99,9 @@
   flex:none;
   width:42px;
   height:42px;
+}
+:root[data-season-magicnote-ready] .modern-tool-grid .modern-tool .tool-glyph.magicnote-glyph{
+  font-size:0!important;
   background:transparent url("../../assets/magicnote-seasons.webp") var(--magicnote-season,0%) center / 800% 100% no-repeat!important;
   border:0!important;
   box-shadow:none!important;

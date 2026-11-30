@@ -7,7 +7,7 @@ const ctx={console,URL,Intl,Date,Map,WeakMap,WeakSet,document,Image:class{set sr
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../js/features/season-theme.js'),'utf8'),ctx);
 assert.equal(root.dataset.seasonNavReady,undefined);
 assert.equal(root.dataset.seasonUtilityReady,undefined);
-assert.equal(pending.length,2);
+assert.equal(pending.length,4);
 assert(styles[0].textContent.includes('[data-season-nav-ready] .nav-button'));
 assert(styles[0].textContent.includes('[data-season-utility-ready] :is(.tool-glyph'));
 assert(styles[0].textContent.includes('background-size:700% 800%'));
@@ -15,5 +15,7 @@ pending.forEach(image=>image.onload());
 setImmediate(()=>{
  assert.equal(root.dataset.seasonNavReady,'true');
  assert.equal(root.dataset.seasonUtilityReady,'true');
+ assert.equal(root.dataset.seasonMagicnoteReady,'true');
+ assert.equal(root.dataset.seasonBlockfieldReady,'true');
  console.log('SEASON_CONTROL_LOADING_OK');
 });

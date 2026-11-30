@@ -17,7 +17,7 @@ MiniTalk.Features.Tools = (() => {
   /* 분기문을 늘리지 않도록 도구 ID와 실행 모듈을 명시적으로 연결합니다. */
   const actions = {
     tarot: () => MiniTalk.Tools.TarotView.open(),
-    magicnote: () => MiniTalk.Features?.MagicNote?.open() || MiniTalk.Router.go("magicnote"),
+    magicnote: () => MiniTalk.Features.MagicNote.open(),
     profile: () => MiniTalk.Tools.ProfileEditor.open(refreshIfVisible),
     timetable: () => MiniTalk.Tools.ClassInfo.openTimetable(),
     lunch: () => MiniTalk.Tools.ClassInfo.openLunch(),
@@ -169,6 +169,21 @@ MiniTalk.Features.Tools = (() => {
   }
 
 
+  // 인증용 postMessage의 opener를 유지해야 하므로 게임 창과 달리 opener를 제거하지 않는다.
+  function openNotebookPopup() {
+    const sourceView = MiniTalk.UI.Dom.doc()?.defaultView || window;
+    const bounds = externalGamePopupBounds(sourceView);
+    const features = `popup=yes,toolbar=no,location=no,menubar=no,status=no,scrollbars=yes,resizable=yes,width=${bounds.width},height=${bounds.height},left=${bounds.left},top=${bounds.top}`;
+    let popup = null;
+    try { popup = window.open("about:blank", "_blank", mobileCameraTool() ? "" : features); } catch {}
+    if (!popup) return null;
+    if (!mobileCameraTool()) {
+      try { popup.resizeTo(bounds.width, bounds.height); popup.moveTo(bounds.left, bounds.top); } catch {}
+    }
+    try { popup.focus(); } catch {}
+    return popup;
+  }
+
   function render(host) {
     const previousList=host?.querySelector(".tools-screen"),previousScroll=previousList?.scrollTop||0;
     if(activeDragList){MiniTalk.UI.DragScroll?.unbind?.(activeDragList);activeDragList=null}
@@ -228,7 +243,7 @@ MiniTalk.Features.Tools = (() => {
       class: `tool-button modern-tool${item.id === "blockfield" ? " blockfield-tool" : ""}`,
       ...(linked ? { href: item.url, target: "_blank", rel: "noopener noreferrer", "aria-label": `${item.title} 새 창으로 열기` } : { type: "button", onclick: () => open(item.id) })
     }, [
-      D.el("span", { class: item.id==="magicnote"?"tool-glyph magicnote-glyph":"tool-glyph", text: item.id==="magicnote"?"":item.icon }),
+      D.el("span", { class: item.id==="magicnote"?"tool-glyph magicnote-glyph":item.id==="blockfield"?"tool-glyph blockfield-glyph":"tool-glyph", text: item.icon }),
       D.el("span", { class: "tool-label" }, [
         D.el("strong", { text: item.title }),
         D.el("small", { class: "muted", text: item.description })
@@ -280,6 +295,7 @@ MiniTalk.Features.Tools = (() => {
     notifyIncoming: MiniTalk.Tools.Notifications.notifyIncoming,
     notifyRoomInvite: MiniTalk.Tools.Notifications.notifyRoomInvite,
     notificationMode: MiniTalk.Tools.Notifications.mode,
+    openNotebookPopup,
     openTool: open
   };
 })();

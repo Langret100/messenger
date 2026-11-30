@@ -10,6 +10,13 @@ MiniTalk.UserDirectory=(()=>{
   function saveCache(directory){try{MiniTalk.Persistence.set(CACHE_KEY,{userId:ownerId,directory,fetchedAt:Date.now()})}catch{}}
   async function refresh(force=false){const user=MiniTalk.Store.get("user")||{},nextOwner=!user.user_id||user.isGuest?"":String(user.user_id);if(ownerId!==nextOwner){ownerId=nextOwner;requestVersion++;loaded=false;loadedAt=0;inFlight=null;MiniTalk.Store.set("userDirectory",{});if(ownerId)restoreCache(ownerId)}if(!ownerId){loaded=true;return[]}if(!force&&loaded&&Date.now()-loadedAt<FRESH_MS)return all();if(inFlight)return inFlight;const version=requestVersion,request=MiniTalk.AuthApi.userDirectory(ownerId).then(rows=>{if(version!==requestVersion||ownerId!==String(MiniTalk.Store.get("user")?.user_id||""))return[];const directory={};rows.map(normalize).filter(Boolean).forEach(item=>directory[item.user_id]=item);loaded=true;loadedAt=Date.now();MiniTalk.Store.set("userDirectory",directory);saveCache(directory);return all()});inFlight=request.finally(()=>{if(version===requestVersion)inFlight=null});return inFlight}
   function warm(){const user=MiniTalk.Store.get("user")||{},nextOwner=!user.user_id||user.isGuest?"":String(user.user_id);if(!nextOwner)return[];if(ownerId!==nextOwner){ownerId=nextOwner;requestVersion++;loaded=false;loadedAt=0;inFlight=null;MiniTalk.Store.set("userDirectory",{});restoreCache(ownerId)}const ready=all();refresh(false).catch(error=>console.warn("가입자 명단 백그라운드 갱신 실패",error));return ready}
+  function seedVerified(userId,rows){
+    const user=MiniTalk.Store.get("user");
+    if(!user||user.isGuest||String(user.user_id)!==String(userId)||!Array.isArray(rows))return;
+    ownerId=String(userId);requestVersion++;inFlight=null;
+    const directory={};rows.map(normalize).filter(Boolean).forEach(item=>directory[item.user_id]=item);
+    loaded=true;loadedAt=Date.now();MiniTalk.Store.set("userDirectory",directory);saveCache(directory);
+  }
   function reset(){requestVersion++;ownerId="";loaded=false;loadedAt=0;inFlight=null;MiniTalk.Store.set("userDirectory",{})}
-  return{all,refresh,warm,reset,isGuest,loaded:()=>loaded&&ownerId===String(MiniTalk.Store.get("user")?.user_id||"")};
+  return{all,refresh,warm,reset,seedVerified,isGuest,loaded:()=>loaded&&ownerId===String(MiniTalk.Store.get("user")?.user_id||"")};
 })();

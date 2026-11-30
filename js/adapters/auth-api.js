@@ -122,6 +122,11 @@ MiniTalk.AuthApi = (() => {
       if (!Array.isArray(data.products)) { const error = new Error("상품 목록 응답이 누락되거나 잘못되었습니다."); error.code = "INVALID_SHOP_CATALOG"; throw error; }
       return data.products;
     },
+    async verifyRememberedAccount(userId) {
+      const data = await post({ mode: "user_directory", user_id: userId, verify_login: "1" });
+      if (data.verified_user_id !== String(userId) || !Array.isArray(data.users)) throw Object.assign(new Error("로그인 확인 서버 응답이 올바르지 않습니다. 다시 시도해 주세요."), {code:"INVALID_ACCOUNT_CHECK"});
+      return data.users;
+    },
     async userDirectory(userId) {
       const data = await post({ mode: "user_directory", user_id: userId }, 30000);
       return Array.isArray(data.users) ? data.users : [];

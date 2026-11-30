@@ -2,9 +2,11 @@
 MiniTalk.Features=MiniTalk.Features||{};
 MiniTalk.Features.Auth=(()=>{
   const KEY="session.user",LAST_ID_KEY="auth.lastUsername";
-  let rememberedUser=null;
+  let rememberedUser=null,pendingLogin=null;
+  // 창 닫기/화면 교체는 진행 중인 로그인 응답의 반영만 취소합니다. 서버 추가 요청 없음.
+  function cancelPendingLogin(){const job=pendingLogin;pendingLogin=null;job?.cancel();}
 
-  function save(user){
+  function save(user,verifiedRows=null){
     // 로그인 세션은 신원 정보만 보존합니다. 코인 잔액은 CoinWallet의 서버 스냅샷이 단독 관리합니다.
     // 과거 로그인 응답의 coin 값이 다음 실행에서 현재 잔액처럼 복원되는 일을 막습니다.
     const sessionUser=user&&typeof user==="object"?(({coin,...identity})=>identity)(user):user;
@@ -12,6 +14,7 @@ MiniTalk.Features.Auth=(()=>{
     MiniTalk.Persistence.set(KEY,sessionUser);
     if(!sessionUser?.isGuest&&sessionUser?.username)MiniTalk.Persistence.set(LAST_ID_KEY,sessionUser.username);
     MiniTalk.Store.set("user",sessionUser);
+    if(verifiedRows!==null)MiniTalk.UserDirectory.seedVerified(sessionUser.user_id,verifiedRows);
     if(user?.coin !== undefined && user?.coin !== null && String(user.coin).trim() !== "" && Number.isSafeInteger(Number(user.coin)))MiniTalk.Economy.CoinWallet?.setLocal?.(Number(user.coin),"login");
     MiniTalk.Events.emit("auth:success",sessionUser)
   }
@@ -25,6 +28,7 @@ MiniTalk.Features.Auth=(()=>{
   }
 
   function render(host){
+    cancelPendingLogin();
     MiniTalk.UI.Shell?.setAuthMode?.(true);
     host.classList.remove("hidden");
     const desktop=!MiniTalk.MobileImmersive?.isMobile?.();
@@ -58,15 +62,35 @@ MiniTalk.Features.Auth=(()=>{
       const id=host.querySelector("#authId").value.trim(),password=host.querySelector("#authPw").value;
       const canReuse=!signup&&rememberedUser?.user_id&&id===String(rememberedUser.username||"")&&!password;
       if(!id||(!password&&!canReuse)){msg.textContent="아이디와 비밀번호를 입력하세요.";return}
+      const previous=rememberedUser;
       setBusy(true);const endLoading=MiniTalk.UI.Shell.beginLoading?.()||(()=>{});
+      let ended=false;
+      const finish=()=>{if(!ended){ended=true;endLoading()}};
+      const job={cancel(){setBusy(false);msg.textContent="";finish()}};
+      pendingLogin=job;
       try{
         msg.textContent="처리 중...";
         /* 인증 서버 요청을 가장 먼저 시작합니다. 창/PiP 준비는 로그인 네트워크 요청의 앞을 막지 않습니다. */
-        const authReady=canReuse?Promise.resolve(rememberedUser):(signup?MiniTalk.AuthApi.signup(id,password,host.querySelector("#authNick").value.trim()):MiniTalk.AuthApi.login(id,password));
+        let verifiedRows=null;
+        const authReady=canReuse?MiniTalk.AuthApi.verifyRememberedAccount(previous.user_id).then(rows=>{
+          const current=MiniTalk.Persistence.get(KEY);
+          if(!current||current.user_id!==previous.user_id||current.username!==previous.username||current.notebookRefresh!==previous.notebookRefresh)throw new Error("로그인 정보가 변경되었습니다. 다시 로그인해 주세요.");
+          verifiedRows=rows;return current;
+        }):(signup?MiniTalk.AuthApi.signup(id,password,host.querySelector("#authNick").value.trim()):MiniTalk.AuthApi.login(id,password));
         const windowReady=prepareWindow();
         const user=await authReady;windowReady.catch(()=>{});
-        save(user)
-      }catch(error){msg.textContent=error.message||"인증에 실패했습니다.";setBusy(false)}finally{endLoading()}
+        if(pendingLogin!==job)return;
+        save(user,verifiedRows)
+      }catch(error){
+        if(pendingLogin!==job)return;
+        if(canReuse&&error.code==="ACCOUNT_NOT_FOUND"){
+          const current=MiniTalk.Persistence.get(KEY);
+          if(current?.user_id===previous?.user_id&&current?.username===previous?.username&&current?.notebookRefresh===previous?.notebookRefresh)MiniTalk.Persistence.remove(KEY);
+          if(rememberedUser?.user_id===previous?.user_id&&rememberedUser?.username===previous?.username&&rememberedUser?.notebookRefresh===previous?.notebookRefresh){rememberedUser=null;host.querySelector("#authPw").placeholder="비밀번호";}
+          msg.textContent="등록된 계정이 없습니다. 관리자에게 확인해 주세요.";
+        }else msg.textContent=error.message||"인증에 실패했습니다.";
+        setBusy(false)
+      }finally{if(pendingLogin===job)pendingLogin=null;finish()}
     });
     guest.onclick=()=>{if(busy)return;setBusy(true);save({user_id:`guest-${crypto.randomUUID().slice(0,8)}`,username:"guest",nickname:"게스트",isGuest:true})};
     if(installButton)installButton.onclick=async()=>{if(MiniTalk.WindowMode.canInstall?.()){installButton.disabled=true;try{const outcome=await MiniTalk.WindowMode.install();MiniTalk.UI.Shell.toast(outcome==="accepted"?"모아루 앱 설치를 시작했습니다.":"앱 설치를 취소했습니다.")}catch(error){MiniTalk.UI.Shell.toast(error.message||"앱 설치를 시작하지 못했습니다.")}finally{installButton.disabled=false}return}showInstallGuide()};
@@ -79,6 +103,7 @@ MiniTalk.Features.Auth=(()=>{
   /* PiP/보조창을 닫는 것은 로그아웃이 아닙니다.
      서버 연결과 현재 화면만 정리하고 저장된 로그인 세션(KEY)은 그대로 둡니다. */
   function returnToLogin(){
+    cancelPendingLogin();
     MiniTalk.AdminSession?.clear?.();
     MiniTalk.Economy.Runtime?.stop?.();
     MiniTalk.Realtime.cleanup?.();
@@ -109,6 +134,7 @@ MiniTalk.Features.Auth=(()=>{
     MiniTalk.Store.set("user",updated);
     return updated;
   }
-  function logout(){MiniTalk.Features.MagicNote?.cancel?.();void fetch("/api/magicnote/session",{method:"DELETE",keepalive:true}).catch(()=>{});MiniTalk.AdminSession?.clear?.();MiniTalk.Economy.Runtime?.stop?.();MiniTalk.Realtime.cleanup?.();MiniTalk.Persistence.remove(KEY);rememberedUser=null;location.reload()}
-  return{render,restore,returnToLogin,logout,refreshNotebookSession};
+  function logout(){
+    cancelPendingLogin();MiniTalk.Features.MagicNote?.cancel?.();void fetch("/api/magicnote/session",{method:"DELETE",keepalive:true}).catch(()=>{});MiniTalk.AdminSession?.clear?.();MiniTalk.Economy.Runtime?.stop?.();MiniTalk.Realtime.cleanup?.();MiniTalk.Persistence.remove(KEY);rememberedUser=null;location.reload()}
+  return{render,restore,returnToLogin,logout,refreshNotebookSession,cancelPendingLogin};
 })();

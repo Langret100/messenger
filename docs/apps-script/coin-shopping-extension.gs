@@ -286,16 +286,25 @@ function handleUserDirectory(e) {
   const requester = String(p.user_id || "").trim();
   if (!requester) return shopJson_({ ok: false, error: "LOGIN_REQUIRED" });
   const cache = CacheService.getScriptCache(), cacheKey = "moaru-user-directory-v1";
-  const cached = cache.get(cacheKey);
+  const verifyLogin = String(p.verify_login || "") === "1";
+  const cached = verifyLogin ? null : cache.get(cacheKey);
   if (cached) {
     try { const users = JSON.parse(cached).filter(function (item) { return item && !isMoaruGuestIdentity_(item.user_id, item.username, item.nickname); });return users.some(function (item) { return item.user_id === requester; }) ? shopJson_({ ok: true, users: users }) : shopJson_({ ok: false, error: "LOGIN_REQUIRED" }); } catch (error) {}
   }
   const sheet = getSheet_(LOGIN_SHEET), lastRow = sheet.getLastRow(), users = [];
+  let accountExists = false;
   if (lastRow >= 2) {
     sheet.getRange(2, 1, lastRow - 1, 4).getValues().forEach(function (row) {
       const userId = String(row[0] || "").trim(), username = String(row[1] || "").trim(), nickname = String(row[3] || row[1] || "").trim();
+      if (userId === requester && username) accountExists = true;
       if (userId && !isMoaruGuestIdentity_(userId, username, nickname) && nickname) users.push({ user_id: userId, nickname: nickname.slice(0, 30) });
     });
+  }
+  if (verifyLogin) {
+    // The same fresh roster is reused by the workspace; cache failure must not reject login.
+    try { cache.put(cacheKey, JSON.stringify(users), 120); } catch (error) {}
+    if (!accountExists) return shopJson_({ ok: false, error: "ACCOUNT_NOT_FOUND" });
+    return shopJson_({ ok: true, verified_user_id: requester, users: users });
   }
   if (!users.some(function (item) { return item.user_id === requester; })) return shopJson_({ ok: false, error: "LOGIN_REQUIRED" });
   cache.put(cacheKey, JSON.stringify(users), 120);

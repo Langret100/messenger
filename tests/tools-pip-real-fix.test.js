@@ -9,6 +9,6 @@ ok(!tools.includes('documentMouseDrag:true'),'tools must use the same default po
 ok(drag.includes('doc.addEventListener("mousemove",move,{passive:false})'),'document mousemove drag path missing');
 ok(wm.includes('preferInitialWindowPlacement:true'),'PiP must prefer requested initial placement/size');
 ok(!wm.includes('pipWindow.resizeTo?.(')&&!wm.includes('resizeTo(PIP_BOUNDS.width'),'PiP must not resize after requestWindow');
-ok(wm.includes('body{visibility:hidden!important}')&&wm.includes('await copyStyles(doc)')&&wm.includes('boot.remove()'),'PiP single-paint boot guard missing');
+ok(wm.includes('body{visibility:hidden!important}')&&wm.includes('await Promise.race([copyStyles(doc),closed])')&&wm.includes('if(!stillOpen())return false;')&&wm.includes('boot.remove()'),'PiP single-paint boot guard missing');
 ok(html.includes('drag-scroll.js?v=')&&html.includes('tools.js?v=')&&html.includes('window-mode.js?v='),'v101 cache refs stale');
 console.log('V101_TOOLS_PIP_REAL_FIX_OK');

@@ -194,11 +194,27 @@ MiniTalk.WindowMode=(()=>{
     if(!window.documentPictureInPicture)return false;
     if(pipWindow&&!pipWindow.closed){pipWindow.focus();return true}
     pipWindow=await documentPictureInPicture.requestWindow({...PIP_BOUNDS,preferInitialWindowPlacement:true,disallowReturnToOpener:true});
-    const doc=pipWindow.document,meta=doc.createElement("meta"),base=doc.createElement("base"),boot=doc.createElement("style");
+    const target=pipWindow;
+    const stillOpen=()=>pipWindow===target&&!target.closed;
+    let notifyClosed;
+    const closed=new Promise(resolve=>{notifyClosed=resolve});
+    // pagehide는 CSS 준비 중에도 발생할 수 있습니다. 지연된 인증 응답보다 먼저 취소합니다.
+    const onClose=()=>{
+      notifyClosed();
+      if(pipWindow!==target)return;
+      MiniTalk.Features.Auth?.cancelPendingLogin?.();
+      if(movedNodes.length)restoreNodes();
+      else setTimeout(()=>MiniTalk.Features.Auth?.returnToLogin?.(),0);
+      pipWindow=null;
+    };
+    target.addEventListener("pagehide",onClose,{once:true});
+    if(target.closed){onClose();return false;}
+    const doc=target.document,meta=doc.createElement("meta"),base=doc.createElement("base"),boot=doc.createElement("style");
     meta.name="viewport";meta.content="width=device-width,initial-scale=1,viewport-fit=cover";base.href=document.baseURI;
     boot.dataset.pipBoot="1";boot.textContent="html,body{margin:0;background:#fff}body{visibility:hidden!important}";
     doc.head.append(meta,base,boot);doc.title=MiniTalkConfig.appName;
-    await copyStyles(doc);
+    await Promise.race([copyStyles(doc),closed]);
+    if(!stillOpen())return false;
     // Chat separators use runtime styles, which may be created after this snapshot.
     // Install the same style into the PiP document before moving chat nodes.
     const dateStyle=document.getElementById("moa-chat-date-styles");
@@ -207,9 +223,10 @@ MiniTalk.WindowMode=(()=>{
     document.getElementById("hardLock")?.remove();
     for(const node of movedNodes)doc.body.append(node);
     MiniTalk.Store.set("rootDocument",doc);MiniTalk.Features.Layout?.apply?.();MiniTalk.Features.Admin?.applyStoredLock?.();
-    pipWindow.addEventListener("pagehide",()=>{restoreNodes();pipWindow=null},{once:true});
-    await MiniTalk.UI.Shell.showApp();
-    await new Promise(resolve=>pipWindow.requestAnimationFrame(()=>resolve()));
+    await Promise.race([MiniTalk.UI.Shell.showApp(),closed]);
+    if(!stillOpen())return false;
+    await Promise.race([new Promise(resolve=>target.requestAnimationFrame(()=>resolve())),closed]);
+    if(!stillOpen())return false;
     boot.remove();
     setTransferredState(true);updatePopupControls(false);setLaunchMessage("메신저는 항상 위 창에서 계속 실행됩니다.");
     return true;
